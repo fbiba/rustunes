@@ -125,7 +125,7 @@ async fn pending_transcript(response: Value, accepted: bool) {
     tokio::join!(host, device);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn pending_demand_retains_same_live_transport_and_raw_manifest_without_reply() {
     for mask in [1, 5] {
         pending_transcript(
@@ -136,7 +136,7 @@ async fn pending_demand_retains_same_live_transport_and_raw_manifest_without_rep
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn pending_demand_rejects_late_bad_foreign_terminal_unknown_and_wrong_session() {
     for response in [
         incoming(
@@ -158,7 +158,7 @@ async fn pending_demand_rejects_late_bad_foreign_terminal_unknown_and_wrong_sess
     pending_transcript(wrong, false).await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn pending_demand_requires_successful_empty_finish_and_refuses_partial_eof() {
     for unfinished in [true, false] {
         let trace = Temporary::new();

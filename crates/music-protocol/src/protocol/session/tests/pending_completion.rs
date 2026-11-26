@@ -114,7 +114,7 @@ fn assert_body_context(context: &PendingBodyContext) {
     context.control().check().unwrap();
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn pending_completion_own_five_and_exact_foreign_set_precede_real_terminal() {
     for mask in [1, 5] {
         let trace = Temporary::new();
@@ -293,7 +293,7 @@ async fn metered() -> (
     (client, peer, written, fail_after, consumed)
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn pending_completion_mid_refusal_retains_seven_actual_bytes_and_closes() {
     let trace = Temporary::new();
     let (client, mut peer, written, fail_after, _) = metered().await;
@@ -360,7 +360,7 @@ async fn pending_completion_mid_refusal_retains_seven_actual_bytes_and_closes() 
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn pending_completion_zero_write_failure_retains_intent_without_invented_bytes() {
     let trace = Temporary::new();
     let (client, mut peer, written, fail_after, _) = metered().await;
@@ -409,7 +409,7 @@ async fn pending_completion_zero_write_failure_retains_intent_without_invented_b
     assert!(failure.evidence().terminal.is_none());
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn pending_completion_rejects_early_terminal_repeated_unknown_wrong_session_and_body_failure()
 {
     let manifest = incoming("AssetManifest", Some(combined_manifest(&[("-1", 5)])));
@@ -463,7 +463,7 @@ async fn pending_completion_rejects_early_terminal_repeated_unknown_wrong_sessio
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn pending_completion_partial_early_terminal_cannot_cross_settlement_boundary() {
     let trace = Temporary::new();
     let (client, mut peer, written, _, consumed) = metered().await;
@@ -533,7 +533,7 @@ async fn pending_completion_partial_early_terminal_cannot_cross_settlement_bound
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn pending_completion_cancelled_partial_receive_retains_actual_prefix_and_closes_body() {
     let trace = Temporary::new();
     let (client, mut peer, _, _, consumed) = metered().await;
@@ -753,7 +753,7 @@ impl AsyncWrite for ReadyInjectionStream {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn pending_completion_ready_callback_chunk_and_flush_injection_stop_next_actions() {
     for mode in 0..3 {
         for command in ["SyncFailed", "SyncFinished"] {

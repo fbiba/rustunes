@@ -10,7 +10,7 @@ fn ready_at_140() -> Value {
     ready
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn ordinary_and_empty_delta_finish_preserve_distinct_anchor_and_metadata_modes() {
     for empty in [false, true] {
         let trace = Temporary::new();
@@ -117,7 +117,7 @@ async fn ordinary_and_empty_delta_finish_preserve_distinct_anchor_and_metadata_m
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn empty_delta_wrong_ready_refuses_before_any_finished_message() {
     for (media, session) in [("139", 2u64), ("141", 2), ("140", 99)] {
         let trace = Temporary::new();

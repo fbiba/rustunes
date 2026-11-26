@@ -45,7 +45,7 @@ fn xml_size(value: &Value) -> usize {
     xml.len()
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn outgoing_and_incoming_xml_share_one_output_allowance() {
     for xml_allowance in [128, 256] {
         let trace = Temporary::new();
@@ -79,7 +79,7 @@ async fn outgoing_and_incoming_xml_share_one_output_allowance() {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn malformed_incoming_plist_retains_exact_raw_and_discards_bounded_connection() {
     let trace = Temporary::new();
     let output = OutputAllowance::new(1024, 4);
@@ -106,7 +106,7 @@ async fn malformed_incoming_plist_retains_exact_raw_and_discards_bounded_connect
 
 /// The byte budget counts every transport byte, both ways: a frame that
 /// crosses it fails mid-read and keeps the bytes that arrived.
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_received_frame_past_the_byte_budget_fails_and_keeps_its_prefix() {
     let trace = Temporary::new();
     let output = OutputAllowance::new(1024, 4);
@@ -121,7 +121,7 @@ async fn a_received_frame_past_the_byte_budget_fails_and_keeps_its_prefix() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_sent_frame_past_the_byte_budget_fails() {
     let trace = Temporary::new();
     let output = OutputAllowance::new(1024, 4);
@@ -130,7 +130,7 @@ async fn a_sent_frame_past_the_byte_budget_fails() {
     assert!(format!("{error:#}").contains("byte limit"), "{error:#}");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn frame_larger_than_reserved_raw_capacity_retains_header_without_reading_body() {
     let trace = Temporary::new();
     let output = OutputAllowance::new(8, 1);
@@ -149,7 +149,7 @@ async fn frame_larger_than_reserved_raw_capacity_retains_header_without_reading_
     assert_eq!(output.usage().unwrap().reserved_bytes, 0);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn no_raw_retention_capacity_refuses_before_consuming_header() {
     let trace = Temporary::new();
     let output = OutputAllowance::new(3, 1);
@@ -181,7 +181,7 @@ async fn bounded_receive_deadline_retains_reserved_partial_after_control_expires
     assert!(channel.send(&incoming("Ping", None)).await.is_err());
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn bounded_receive_cancellation_retains_partial_with_same_aggregate() {
     use std::{
         future::{Future, poll_fn},
@@ -212,7 +212,7 @@ async fn bounded_receive_cancellation_retains_partial_with_same_aggregate() {
     assert!(channel.send(&incoming("Ping", None)).await.is_err());
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn dropped_receive_future_keeps_raw_lease_until_transport_drop_retains_partial() {
     use std::{
         future::{Future, poll_fn},
@@ -241,7 +241,7 @@ async fn dropped_receive_future_keeps_raw_lease_until_transport_drop_retains_par
     assert_eq!(output.usage().unwrap().reserved_bytes, 0);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn afc_and_atc_duplexes_cannot_reset_shared_file_allowance_between_phases() {
     use crate::protocol::transfer::{EvidenceMode, MAX_BOUNDED_OPS, Transfer};
     use idevice::afc::{
@@ -297,7 +297,7 @@ async fn afc_and_atc_duplexes_cannot_reset_shared_file_allowance_between_phases(
     server.await.unwrap();
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn bounded_metadata_session_keeps_handshake_finish_and_terminal_order() {
     let trace = Temporary::new();
     let output = OutputAllowance::new(64 * 1024, 32);

@@ -140,7 +140,7 @@ async fn dynamic_audio_transcript_profile(
     tokio::join!(host, device);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn dynamic_audio_completes_own_before_fresh_foreign_refusals_and_terminal() {
     dynamic_audio_transcript(
         crate::protocol::ancillary::tests::manifest(&[("-888", 2), ("-12345", 1), ("999", 4)]),
@@ -158,7 +158,7 @@ async fn dynamic_audio_completes_own_before_fresh_foreign_refusals_and_terminal(
     .await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn dynamic_audio_rejects_whole_invalid_manifest_without_sends_or_legacy_fallback() {
     for records in [
         vec![],
@@ -181,7 +181,7 @@ async fn dynamic_audio_rejects_whole_invalid_manifest_without_sends_or_legacy_fa
     dynamic_audio_transcript(wrong, &[], false, false).await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn dynamic_audio_repeated_manifest_is_not_answered_or_accepted_as_terminal() {
     dynamic_audio_transcript(
         crate::protocol::ancillary::tests::manifest(&[("-888", 2), ("-12345", 1), ("999", 4)]),
@@ -192,7 +192,7 @@ async fn dynamic_audio_repeated_manifest_is_not_answered_or_accepted_as_terminal
     .await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn dynamic_audio_genius_accepts_observed_mask_without_own_refusal() {
     // Synthetic bound identities matching an observed insert's wire shape.
     dynamic_audio_transcript_profile(
@@ -205,7 +205,7 @@ async fn dynamic_audio_genius_accepts_observed_mask_without_own_refusal() {
     .await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn dynamic_audio_with_artwork_accepts_track_and_artwork_mask() {
     // The reference host's insertion with artwork: one own request for Track
     // and Artwork (mask 3), completed once with the audio path.
@@ -227,7 +227,7 @@ async fn dynamic_audio_with_artwork_accepts_track_and_artwork_mask() {
     .await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn dynamic_audio_profiles_preserve_audio_only_refusal_and_genius_ordinary_audio() {
     dynamic_audio_transcript(
         crate::protocol::ancillary::tests::manifest(&[("-12345", 5), ("-888", 2)]),
@@ -246,7 +246,7 @@ async fn dynamic_audio_profiles_preserve_audio_only_refusal_and_genius_ordinary_
     .await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn dynamic_audio_genius_validates_whole_manifest_before_asset_responses() {
     for part in [1, 5] {
         for records in [
@@ -268,7 +268,7 @@ async fn dynamic_audio_genius_validates_whole_manifest_before_asset_responses() 
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn dynamic_audio_genius_repeated_manifest_is_not_terminal_or_answered() {
     dynamic_audio_transcript_profile(
         crate::protocol::ancillary::tests::manifest(&[("-12345", 5), ("-888", 2)]),
@@ -280,7 +280,7 @@ async fn dynamic_audio_genius_repeated_manifest_is_not_terminal_or_answered() {
     .await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn dynamic_artwork_uses_existing_target_empty_path_and_rejects_audio_or_repeat() {
     for own_part in [1, 2, 3] {
         for repeated in [false, true] {
@@ -468,7 +468,7 @@ async fn metadata_dynamic_transcript(messages: Vec<Value>, errors: &[&str], succ
     tokio::join!(host, device);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn dynamic_metadata_only_validates_foreign_requests_and_never_completes_files() {
     for records in [vec![], vec![("-888", 2)], vec![("999", 4), ("-888", 2)]] {
         let errors: Vec<_> = records.iter().map(|(id, _)| *id).collect();
@@ -589,7 +589,7 @@ async fn pending_delete_transcript(messages: Vec<Value>, errors: &[&str], succes
     tokio::join!(host, device);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn pending_delete_wait_refuses_foreign_assets_and_ends_on_own_request() {
     let manifest = crate::protocol::ancillary::tests::manifest;
     pending_delete_transcript(vec![incoming("SyncFinished", None)], &[], true).await;
@@ -621,7 +621,7 @@ async fn pending_delete_wait_refuses_foreign_assets_and_ends_on_own_request() {
     pending_delete_transcript(vec![incoming("FileComplete", None)], &[], false).await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn dynamic_audio_batch_completes_every_own_asset_before_refusals_and_terminal() {
     let own = ["-12345".to_owned(), "-12346".to_owned()];
     for (records, valid) in [

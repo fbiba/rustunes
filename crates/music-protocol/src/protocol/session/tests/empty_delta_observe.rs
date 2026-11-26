@@ -106,7 +106,7 @@ async fn observe_transcript(messages: Vec<Value>, expected: Option<EmptyDeltaRes
     tokio::join!(host, device);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn empty_observer_retains_actual_manifest_terminal_refusal_and_unknown_without_replies() {
     let manifest = incoming(
         "AssetManifest",
@@ -147,7 +147,7 @@ async fn empty_observer_retains_actual_manifest_terminal_refusal_and_unknown_wit
     .await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn empty_observer_checks_telemetry_then_stops_at_the_first_nontelemetry() {
     observe_transcript(
         vec![
@@ -165,7 +165,7 @@ async fn empty_observer_checks_telemetry_then_stops_at_the_first_nontelemetry() 
     .await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn empty_observer_refuses_wrong_envelopes_and_bad_telemetry_after_retaining_raw() {
     for change in ["session", "type", "extra", "params", "progress"] {
         let mut value = incoming("AssetManifest", Some(combined_manifest(&[("-12345", 5)])));
@@ -186,7 +186,7 @@ async fn empty_observer_refuses_wrong_envelopes_and_bad_telemetry_after_retainin
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn empty_observer_phase_mode_and_64_frame_bound_close_without_extra_sends() {
     observe_transcript(
         (0..64)

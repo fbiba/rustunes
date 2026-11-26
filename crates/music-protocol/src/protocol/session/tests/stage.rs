@@ -157,7 +157,7 @@ async fn serve_existing_directory(peer: &mut Idevice) {
 
 const REFUSED: &str = "no Started permit";
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_fresh_transfer_refuses_every_write_and_sends_no_packet() {
     let afc_trace = Temporary::new();
     let (mut afc, mut peer) = locked_transfer(&afc_trace.0);
@@ -193,7 +193,7 @@ async fn a_fresh_transfer_refuses_every_write_and_sends_no_packet() {
     assert!(std::fs::read_dir(&afc_trace.0).unwrap().next().is_none());
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn stage_metadata_refuses_a_signature_this_session_did_not_make() {
     let (atc_trace, other_trace, afc_trace) =
         (Temporary::new(), Temporary::new(), Temporary::new());
@@ -235,7 +235,7 @@ async fn stage_metadata_refuses_a_signature_this_session_did_not_make() {
     assert!(std::fs::read_dir(&afc_trace.0).unwrap().next().is_none());
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn stage_metadata_outside_ready_refuses_before_any_packet() {
     let (atc_trace, afc_trace) = (Temporary::new(), Temporary::new());
     let (mut session, _atc) = ready_session(&atc_trace.0, 7).await;
@@ -254,7 +254,7 @@ async fn stage_metadata_outside_ready_refuses_before_any_packet() {
     assert!(std::fs::read_dir(&afc_trace.0).unwrap().next().is_none());
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn stage_metadata_writes_metadata_then_signature_and_unlocks_the_transfer() {
     let (atc_trace, afc_trace) = (Temporary::new(), Temporary::new());
     let (mut session, _atc) = ready_session(&atc_trace.0, 7).await;
@@ -283,7 +283,7 @@ async fn stage_metadata_writes_metadata_then_signature_and_unlocks_the_transfer(
     session.finish_metadata().await.unwrap();
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn permit_writes_unlocks_a_second_transfer_for_this_sessions_permit_and_refuses_a_foreign_one()
  {
     let (atc_trace, other_trace) = (Temporary::new(), Temporary::new());

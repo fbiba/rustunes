@@ -72,7 +72,7 @@ async fn transcript(messages: Vec<Value>) -> (bool, Vec<Value>) {
     tokio::join!(host, device)
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_first_session_requests_at_zero_and_finishes_at_one() {
     let progress = incoming(
         "Progress",
@@ -109,7 +109,7 @@ async fn a_first_session_requests_at_zero_and_finishes_at_one() {
     assert_eq!(types["Media"].as_unsigned_integer(), Some(1));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn any_request_or_failure_ends_a_first_session() {
     for late in [
         incoming("AssetManifest", Some(manifest("999", 1))),
@@ -249,7 +249,7 @@ mod whole {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_fresh_phone_gets_prefs_folders_and_the_staged_pair_before_finish() {
         let ran = run(
             FakePhone::new(&["iTunes_Control", "iTunes_Control/iTunes"]),
@@ -278,7 +278,7 @@ mod whole {
         assert!(!phone.tree.contains_key("iTunes_Control/Music"));
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_phone_without_itunes_control_gets_it_created() {
         let ran = run(FakePhone::new(&[]), true, false).await;
         ran.result.unwrap();
@@ -295,7 +295,7 @@ mod whole {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_retry_with_its_prefs_in_place_writes_no_prefs() {
         let prefs = prefs::adoption(0x1122, 0x3344, "rustunes").unwrap();
         let mut phone = FakePhone::new(&[
@@ -319,7 +319,7 @@ mod whole {
         );
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn existing_prefs_or_staged_files_stop_before_finish() {
         let mut theirs = FakePhone::new(&["iTunes_Control", "iTunes_Control/iTunes"]);
         theirs
@@ -361,7 +361,7 @@ mod whole {
         phone.log.iter().position(|op| *op == operation).unwrap()
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_retry_removes_its_cut_short_pair_and_stages_a_new_one() {
         use idevice::afc::opcode::AfcOpcode;
         let old_operation = b"<plist>the earlier attempt's operation</plist>".to_vec();
@@ -406,7 +406,7 @@ mod whole {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_retry_after_the_first_prefs_file_writes_only_the_plist() {
         use idevice::afc::opcode::AfcOpcode;
         let prefs = adopted();
@@ -439,7 +439,7 @@ mod whole {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_retry_removes_its_cut_short_prefs_temporary_and_writes_both() {
         let prefs = adopted();
         for cut in [0, 12, prefs.raw.len()] {
@@ -456,7 +456,7 @@ mod whole {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn leftovers_that_are_not_the_attempts_own_stop_before_anything_is_signed() {
         use idevice::afc::opcode::AfcOpcode;
         let prefs = adopted();
@@ -491,7 +491,7 @@ mod whole {
         assert!(ran.phone.log.is_empty());
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_stop_before_finish_leaves_the_pair_staged_and_sends_nothing_more() {
         let ran = run(
             FakePhone::new(&["iTunes_Control", "iTunes_Control/iTunes"]),

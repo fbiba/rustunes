@@ -1583,6 +1583,10 @@ impl AsyncWrite for ByteBudget {
 
 #[cfg(test)]
 mod tests {
+    // Every async test here and in session/tests/ runs on a paused tokio
+    // clock (`start_paused = true`). Session deadlines are tokio Instants, so
+    // time only moves when every task is waiting: a busy machine can't run a
+    // deadline out mid-exchange, and a test that waits for one takes no time.
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
@@ -1936,7 +1940,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn complete_session_has_exact_asset_path_and_owned_completion_before_ancillary() {
         for (part, mpeg) in [
             (AssetPart::Audio, false),
@@ -2109,7 +2113,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_phone_ping_is_answered_in_its_session_and_reading_goes_on() {
         let trace = Temporary::new();
         let (client, mut peer) = transport(MAX_BYTES).await;
@@ -2145,7 +2149,7 @@ mod tests {
         assert!(trace.0.join("001-outgoing.plist").is_file());
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn expired_deadline_performs_no_ready_io_and_preserves_input() {
         let trace = Temporary::new();
         let (client, mut peer) = transport(MAX_BYTES).await;
@@ -2164,6 +2168,55 @@ mod tests {
         assert!(channel.client.partial_frame().is_empty());
         assert_eq!(channel.frames, 0);
         assert!(std::fs::read_dir(&trace.0).unwrap().next().is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_stalled_handshake_stops_at_the_handshake_deadline() {
+        // The phone goes quiet before ReadyForSync: right after our Ping, or
+        // after our RequestingSync. The host gives up at the handshake
+        // deadline, not the later session deadline, and sends nothing more.
+        for stall_after_request in [false, true] {
+            let trace = Temporary::new();
+            let (client, mut peer) = transport(MAX_BYTES).await;
+            let started = Instant::now();
+            let host = async {
+                let Err(error) = Session::begin(
+                    client,
+                    prepared(),
+                    &trace.0,
+                    started + Duration::from_secs(60),
+                    started + Duration::from_secs(1),
+                )
+                .await
+                else {
+                    panic!("a stalled handshake reached Ready");
+                };
+                assert!(
+                    format!("{error:#}").contains("ATC read deadline"),
+                    "{error:#}"
+                );
+                assert_eq!(
+                    Instant::now().duration_since(started),
+                    Duration::from_secs(1)
+                );
+            };
+            let device = async {
+                assert_eq!(
+                    outgoing(&mut peer).await.0.as_dictionary().unwrap()["Command"].as_string(),
+                    Some("Ping")
+                );
+                if stall_after_request {
+                    startup(&mut peer).await;
+                    assert_eq!(
+                        outgoing(&mut peer).await.0.as_dictionary().unwrap()["Command"].as_string(),
+                        Some("RequestingSync")
+                    );
+                }
+                let mut byte = [0];
+                assert_eq!(peer.read(&mut byte).await.unwrap(), 0);
+            };
+            tokio::join!(host, device);
+        }
     }
 
     #[test]
@@ -2267,7 +2320,7 @@ mod tests {
         tokio::join!(host, device);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn metadata_only_accepts_terminal_without_any_asset_completion() {
         metadata_transcript(
             vec![
@@ -2283,7 +2336,7 @@ mod tests {
         .await;
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn metadata_only_declines_exact_ancillary_subset_then_accepts_terminal() {
         for records in [
             vec![("-888", 2)],
@@ -2303,7 +2356,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn metadata_only_validates_entire_manifest_before_any_reply() {
         for records in [
             vec![("-888", 2), ("-12345", 1)], // Own audio after allowed art.
@@ -2351,7 +2404,7 @@ mod tests {
         }
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn metadata_only_stops_wrong_session_and_late_or_repeated_requests() {
         for command in ["SyncFinished", "AssetManifest"] {
             let mut message = incoming(

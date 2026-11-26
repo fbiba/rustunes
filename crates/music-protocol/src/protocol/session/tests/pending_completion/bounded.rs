@@ -63,7 +63,7 @@ fn manifest(mask: u64, foreign: bool) -> Value {
     incoming("AssetManifest", Some(combined_manifest(&records)))
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn bounded_pending_genuine_demand_carries_one_allowance_through_full_settlement() {
     for mask in [1, 5] {
         let trace = Temporary::new();
@@ -125,7 +125,7 @@ async fn bounded_pending_genuine_demand_carries_one_allowance_through_full_settl
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn bounded_pending_accepted_prefix_survives_mid_refusal_failure() {
     let trace = Temporary::new();
     let output = OutputAllowance::new(LIMIT, 64);
@@ -178,7 +178,7 @@ async fn bounded_pending_accepted_prefix_survives_mid_refusal_failure() {
     account(&output, &trace.0);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn bounded_pending_cancellation_retains_partial_after_other_writer_spends_free_capacity() {
     let trace = Temporary::new();
     let output = OutputAllowance::new(LIMIT, 64);
@@ -238,7 +238,7 @@ async fn bounded_pending_cancellation_retains_partial_after_other_writer_spends_
     account(&output, &trace.0);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn bounded_pending_refuses_unreserved_accepted_output_before_first_completion_byte() {
     let trace = Temporary::new();
     let output = OutputAllowance::new(LIMIT, 64);
@@ -277,7 +277,7 @@ async fn bounded_pending_refuses_unreserved_accepted_output_before_first_complet
     account(&output, &trace.0);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn bounded_pending_failed_growth_retains_header_without_consuming_body() {
     let trace = Temporary::new();
     let output = OutputAllowance::new(LIMIT, 64);
@@ -326,7 +326,7 @@ async fn bounded_pending_failed_growth_retains_header_without_consuming_body() {
     account(&output, &trace.0);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn bounded_pending_file_count_cannot_reset_after_handshake_or_own_completion() {
     let trace = Temporary::new();
     let output = OutputAllowance::new(LIMIT, 21);
@@ -362,7 +362,7 @@ async fn bounded_pending_file_count_cannot_reset_after_handshake_or_own_completi
     account(&output, &trace.0);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn bounded_pending_bad_plist_and_xml_expansion_keep_raw_evidence_without_reply() {
     for xml_allowance in [None, Some(128), Some(256)] {
         let trace = Temporary::new();
@@ -441,7 +441,7 @@ async fn bounded_pending_bad_plist_and_xml_expansion_keep_raw_evidence_without_r
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn dropped_bounded_pending_continuation_retains_transport_owned_partial_lease() {
     let trace = Temporary::new();
     let output = OutputAllowance::new(LIMIT, 64);
@@ -497,7 +497,7 @@ async fn dropped_bounded_pending_continuation_retains_transport_owned_partial_le
     account(&output, &trace.0);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn bounded_empty_delta_refuses_replaced_control_before_manifest_consumption() {
     for different_deadline in [false, true] {
         let trace = Temporary::new();
@@ -592,7 +592,7 @@ async fn bounded_pending_telemetry_and_body_cannot_renew_original_deadline() {
     account(&output, &trace.0);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn bounded_pending_protocol_length_refusal_precedes_reservation_growth() {
     for advertised in [0, u32::MAX] {
         let trace = Temporary::new();
