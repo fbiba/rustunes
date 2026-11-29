@@ -1558,11 +1558,35 @@ send has no cover record; its cover is kept on the phone but not verified.
 
 DESIGN, CONFIRMED. The ATC and AFC protocols are unchanged over TCP once
 Lockdown and the pairing record provide TLS (chapter 03). The engine selects
-the transport at one point (`--wifi`, `--wifi-address IP`), and everything
-above it, including the journal, planning, verification and recovery, is the
-same. Wi-Fi uses the same pairing record that the USB multiplexer saved when
-the phone was paired over USB. The tool does not require netmuxd, avahi or any
-system daemon. DESIGN: the project adds crates, never system packages.
+the transport at one point, and everything above it, including the journal,
+planning, verification and recovery, is the same. Wi-Fi uses the same pairing
+record that the USB multiplexer saved when the phone was paired over USB. The
+tool does not require netmuxd, avahi or any system daemon. DESIGN: the project
+adds crates, never system packages.
+
+DESIGN. The transport is chosen once per command, before the phone is first
+reached:
+
+- `--wifi` or `--wifi-address IP`: Wi-Fi.
+- Otherwise USB, if usbmuxd lists the phone there: the one `--device` names
+  or, without it, any. Several phones on USB keep USB, which then asks for
+  `--device`.
+- Otherwise, when usbmuxd lists no such phone over USB or is not running
+  (most distributions start it only while an iPhone is plugged in), Wi-Fi as
+  `--wifi` finds it, after a `looking_over_wifi` notice. If Wi-Fi finds no
+  phone either, the error says that none is connected over USB (with
+  `--device`, that the chosen one is not), above the reason Wi-Fi gave.
+  `device list` then lists the paired phones answering on the network, or
+  none if Wi-Fi cannot be searched (no pairing record, no Bonjour); any other
+  failure, such as an unreadable pairing record, ends it as with `--wifi`.
+- Any other usbmuxd error ends the command; it is not taken for an absent
+  phone.
+- With `USBMUXD_SOCKET_ADDRESS` set, rustunes uses only that usbmuxd and never
+  falls back to Wi-Fi.
+
+Only usbmuxd's device list is read to decide. A command printed for the user
+to run next carries `--wifi` or `--wifi-address` only when they were given, so
+it looks on USB again first.
 
 ### 8.2 Discovery
 
@@ -2057,7 +2081,7 @@ sync captures the phone's state before each batch, so it moves between
 
 | Phase | What happens |
 |-------|--------------|
-| `find_device` | Finding and waking the phone over Wi-Fi (`--wifi`, `--wifi-address`; up to 90 s). |
+| `find_device` | Finding and waking the phone over Wi-Fi (`--wifi`, `--wifi-address`, or no phone on USB; up to 90 s). |
 | `capture_device` | Copying the phone's Music catalogue for a complete, read-only snapshot. |
 | `index_audio` | Identifying each track's audio on the phone: cached fingerprints are reused; changed or new files are copied. |
 | `read_snapshot` | Reading a saved snapshot instead of the phone. |
@@ -2123,6 +2147,7 @@ its details.
 
 | Code | Level | Details |
 |------|-------|---------|
+| `looking_over_wifi` | info | `usbmuxd_running`: no `--wifi` was given and no iPhone is connected over USB (with `--device`, not that one), or usbmuxd is not running (false), so the run looks for the phone over Wi-Fi as `--wifi` does (section 8.1) |
 | `device_detected` | info | `connection` (`usb`, `wifi`), `address` |
 | `pairing_record_available` | info | |
 | `run_directory` | info | `path`: where this run keeps its evidence |

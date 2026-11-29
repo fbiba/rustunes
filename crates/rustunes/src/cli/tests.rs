@@ -389,6 +389,50 @@ fn wifi_finds_the_phone_first_only_for_commands_that_reach_it() {
 }
 
 #[test]
+fn without_wifi_chosen_commands_that_reach_or_list_phones_look_there_when_usb_has_none() {
+    let falls_back = |args: &[&str], socket_set: bool| {
+        let cli = Cli::try_parse_from([&["rustunes"], args].concat()).unwrap();
+        super::falls_back_to_wifi(&cli, socket_set)
+    };
+    assert!(falls_back(&["sync"], false));
+    assert!(falls_back(&["device", "info"], false));
+    assert!(falls_back(&["device", "list"], false));
+    assert!(falls_back(&["--device", "PHONE", "pull"], false));
+    // Chosen Wi-Fi needs no fallback.
+    assert!(!falls_back(&["--wifi", "sync"], false));
+    assert!(!falls_back(
+        &["--wifi-address", "192.0.2.16", "sync"],
+        false
+    ));
+    // An explicit usbmuxd is the only one used.
+    assert!(!falls_back(&["sync"], true));
+    assert!(!falls_back(&["device", "list"], true));
+    // Commands that never reach the phone stay local.
+    assert!(!falls_back(&["scan", "/tmp/music"], false));
+    assert!(!falls_back(&["config", "library", "/tmp/music"], false));
+    for reason in [
+        crate::engine::NoUsbPhone::NotListed,
+        crate::engine::NoUsbPhone::NoUsbmuxd,
+    ] {
+        let error = super::not_found(reason, false);
+        assert!(error.starts_with("no iPhone connected over USB"), "{error}");
+        assert!(error.ends_with("and none found over Wi-Fi"), "{error}");
+        // The phone --device names is missing from USB, whatever else is on it.
+        let error = super::not_found(reason, true);
+        assert!(
+            error.starts_with("the iPhone you chose is not connected over USB"),
+            "{error}"
+        );
+        assert!(
+            error.ends_with("and it was not found over Wi-Fi"),
+            "{error}"
+        );
+    }
+    let error = super::not_found(crate::engine::NoUsbPhone::NoUsbmuxd, false);
+    assert!(error.contains(crate::engine::START_USBMUXD), "{error}");
+}
+
+#[test]
 fn sync_mirrors_the_library_without_a_path_or_a_selection() {
     for extra in [&[][..], &["--dry-run", "--yes"], &["--flac-to-alac"]] {
         let args = [&["tool", "sync"][..], extra].concat();

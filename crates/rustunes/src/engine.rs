@@ -25,7 +25,9 @@ pub use crate::engine::execution::delete::{
     Options as DeletionRequest, Outcome as DeletionOutcome, ParseTrackIdError,
     Report as DeletionResult, TrackId,
 };
-pub use crate::engine::execution::device::{Config as DeviceConfig, Event as DeviceEvent};
+pub use crate::engine::execution::device::{
+    Config as DeviceConfig, Event as DeviceEvent, NoUsbPhone, START_USBMUXD,
+};
 pub use crate::engine::execution::leftover_files::{LeftoverFile, LeftoverOffer, total_bytes};
 pub use crate::engine::execution::sync::Options as SyncRequest;
 pub use crate::engine::planning::source_collection::SelectionOptions;

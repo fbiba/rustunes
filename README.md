@@ -57,8 +57,9 @@ from the protocol analysis to the code.
   cable or lose Wi-Fi, then run the same command again.
 - **Leaves the rest alone:** it only changes tracks it sent or adopted, and it
   never modifies your music files.
-- **USB or Wi-Fi:** the same commands work over both. Over Wi-Fi the phone can
-  stay locked in your pocket.
+- **USB or Wi-Fi:** the same commands work over both. Without a cable,
+  rustunes looks for the phone over Wi-Fi, where it can stay locked in your
+  pocket.
 - **Fast repeat runs:** a 399-track library with nothing to do syncs in under
   20 seconds.
 - **Scriptable:** `--message-format json` turns any command's output into a
@@ -298,13 +299,16 @@ files directly inside the folder are read.
 
 ### Over Wi-Fi
 
-Pair once over USB (see [Getting started](#getting-started)). After that, add
-`--wifi` to any command:
+Pair once over USB (see [Getting started](#getting-started)). After that, you
+can unplug the phone: when no iPhone is connected over USB, every command looks
+for it on this network. With `USBMUXD_SOCKET_ADDRESS` set to use a particular
+usbmuxd, rustunes uses only that one and does not look over Wi-Fi.
 
 ```bash
-rustunes device list --wifi              # paired phones answering on this network
-rustunes sync --wifi                     # find the phone automatically
+rustunes sync                            # over USB if plugged in, else over Wi-Fi
+rustunes sync --wifi                     # over Wi-Fi even while plugged in
 rustunes sync --wifi-address 192.0.2.10  # or give its address
+rustunes device list --wifi              # paired phones answering on this network
 ```
 
 Once rustunes has found the phone awake on this network, it may be locked:
@@ -391,9 +395,9 @@ These work with every command, before or after the command name.
 
 | Option | What it does |
 | --- | --- |
-| `--wifi` | Reach the phone over Wi-Fi instead of USB. It must have been paired over USB once and be on this network; it is found by Bonjour. Have it awake the first time: after that rustunes wakes it even while it is locked, by the address and Wi-Fi identity it last answered with. If a locked phone stops answering, unlock it once so rustunes learns them again. |
+| `--wifi` | Reach the phone over Wi-Fi, even while it is plugged in. Without it, rustunes uses USB and looks over Wi-Fi only when no iPhone is connected over USB. It must have been paired over USB once and be on this network; it is found by Bonjour. Have it awake the first time: after that rustunes wakes it even while it is locked, by the address and Wi-Fi identity it last answered with. If a locked phone stops answering, unlock it once so rustunes learns them again. |
 | `--wifi-address IP` | Reach the phone over Wi-Fi at this address instead of searching for it. Implies `--wifi`. |
-| `--device UDID` | Pick a phone by its identifier from `device list`, when more than one is connected. |
+| `--device UDID` | Pick a phone by its identifier from `device list`, when more than one is connected. Without `--wifi`, a phone it names that is not connected over USB is looked for over Wi-Fi, even while another iPhone is plugged in. |
 | `--full-readback` | Audit mode: copy every track's audio back from the phone and rehash every local file, instead of trusting the fingerprint caches. Slow (minutes per pass); refreshes both caches. |
 | `--message-format human\|json` | `human` (default) prints sentences. `json` prints one JSON record per line on stdout, for scripts and GUIs. See [JSON output](#json-output). |
 | `-v`, `--verbose` (repeatable: `-vv`, `-vvv`) | Also print the run's log on stderr. `-vv` adds the debug output of the library that talks to the phone; `-vvv` adds everything. Both name your phone's identifiers. |
@@ -633,7 +637,7 @@ rustunes catalog --output ~/rustunes-checks/catalog.csv
 
 | Command | What it does | Options |
 | --- | --- | --- |
-| `device list` | List connected phones by identifier. With `--wifi`, the paired phones answering on this network. | `--json` |
+| `device list` | List connected phones by identifier. With `--wifi`, or with no phone on USB, the paired phones answering on this network. | `--json` |
 | `device check` | Show the files and folders the phone holds for music syncing, what its music database records, and whether rustunes can sync it or it has never been synced. It also warns about entries the phone left for deleted songs, which don't affect your music, and says the phone is not ready when a track lacks one of its rows or an interrupted sync left files in its staging folder. Read-only. | `--json`, `--trace-dir DIR` (keep the database copy) |
 | `device info` | Show the phone's model and iOS version. | `--json`; `--domain DOMAIN` prints every value of this Lockdown domain as an XML plist instead (for example `com.apple.mobile.iTunes`, which lists the audio codecs the phone accepts) |
 | `library list` | List the tracks on the phone, with their IDs. | `--query TEXT` (case-insensitive search in title, artist and album), `--artist NAME` (exact artist or album artist), `--album NAME` (exact album) |

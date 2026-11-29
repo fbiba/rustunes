@@ -238,17 +238,7 @@ fn leave_socket_file(path: &Path) {
 
 #[tokio::test]
 async fn a_usbmuxd_socket_nothing_serves_says_how_to_start_it() {
-    use std::os::unix::fs::DirBuilderExt;
-    // A socket address holds a path of at most 107 bytes: under a long
-    // temporary directory, the sockets go in /tmp.
-    let base = Some(std::env::temp_dir())
-        .filter(|base| base.as_os_str().len() <= 64)
-        .unwrap_or_else(|| "/tmp".into());
-    let directory = base.join(format!("usbmuxd-stopped-{}", std::process::id()));
-    std::fs::DirBuilder::new()
-        .mode(0o700)
-        .create(&directory)
-        .unwrap();
+    let directory = scratch("usbmuxd-stopped");
     // No socket file, and one that a stopped daemon left behind.
     let missing = directory.join("missing");
     let stale = directory.join("stale");
@@ -261,5 +251,176 @@ async fn a_usbmuxd_socket_nothing_serves_says_how_to_start_it() {
             "{error}"
         );
     }
-    std::fs::remove_dir_all(&directory).unwrap();
+}
+
+/// A scratch directory of this test's own, removed when it is dropped. A
+/// socket path holds at most 107 bytes, so a long temporary directory gives
+/// way to /tmp.
+struct Scratch(PathBuf);
+impl std::ops::Deref for Scratch {
+    type Target = Path;
+    fn deref(&self) -> &Path {
+        &self.0
+    }
+}
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+fn scratch(name: &str) -> Scratch {
+    let base = Some(std::env::temp_dir())
+        .filter(|base| base.as_os_str().len() <= 64)
+        .unwrap_or_else(|| "/tmp".into());
+    let directory = base.join(format!("rustunes-or-wifi-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    Scratch(directory)
+}
+
+/// A stand-in usbmuxd in `directory` that answers each ListDevices with
+/// `usb` (phones over USB) and one phone over the network; with `None` it
+/// closes every connection unanswered.
+fn usbmuxd(directory: &Path, usb: Option<&[&str]>) -> OsString {
+    use std::io::{Read, Write};
+    let socket = directory.join("usbmuxd");
+    let listener = std::os::unix::net::UnixListener::bind(&socket).unwrap();
+    let usb: Option<Vec<String>> = usb.map(|ids| ids.iter().map(|&id| id.to_owned()).collect());
+    std::thread::spawn(move || {
+        for stream in listener.incoming() {
+            let Ok(mut stream) = stream else { continue };
+            let Some(usb) = &usb else { continue };
+            let mut header = [0; 16];
+            if stream.read_exact(&mut header).is_err() {
+                continue;
+            }
+            let length = u32::from_le_bytes(header[..4].try_into().unwrap()) as usize - 16;
+            let mut body = vec![0; length];
+            if stream.read_exact(&mut body).is_err() {
+                continue;
+            }
+            let device = |handle: usize, udid: &str, connection: &str| {
+                let mut properties = plist::Dictionary::new();
+                properties.insert("ConnectionType".into(), connection.into());
+                properties.insert("SerialNumber".into(), udid.into());
+                if connection == "Network" {
+                    // A sockaddr_in for 192.0.2.9, as usbmuxd sends it.
+                    let mut address = vec![0x10, 0x02, 0, 0, 192, 0, 2, 9];
+                    address.resize(16, 0);
+                    properties.insert("NetworkAddress".into(), plist::Value::Data(address));
+                }
+                let mut device = plist::Dictionary::new();
+                device.insert("DeviceID".into(), (handle as u64).into());
+                device.insert("Properties".into(), properties.into());
+                plist::Value::from(device)
+            };
+            let mut list: Vec<_> = usb
+                .iter()
+                .enumerate()
+                .map(|(index, udid)| device(index + 1, udid, "USB"))
+                .collect();
+            list.push(device(100, "ON-WIFI", "Network"));
+            let mut reply = plist::Dictionary::new();
+            reply.insert("DeviceList".into(), list.into());
+            let mut body = Vec::new();
+            plist::to_writer_xml(&mut body, &reply).unwrap();
+            let mut packet = (body.len() as u32 + 16).to_le_bytes().to_vec();
+            packet.extend_from_slice(&header[4..]);
+            packet.extend(body);
+            let _ = stream.write_all(&packet);
+        }
+    });
+    socket.into_os_string()
+}
+
+async fn resolved(selected: Option<&str>, socket: OsString) -> Result<Config> {
+    Config::new(selected.map(str::to_owned), Some(socket))
+        .unwrap()
+        .or_wifi(Some("/tmp/remembered".into()))
+        .await
+}
+
+#[tokio::test]
+async fn a_phone_on_usb_keeps_usb() {
+    let directory = scratch("on-usb");
+    let config = resolved(None, usbmuxd(&directory, Some(&["PHONE"])))
+        .await
+        .unwrap();
+    assert!(!config.is_wifi());
+    assert_eq!(config.wifi_fallback(), None);
+    // Several phones on USB keep USB too, which then asks for --device.
+    let directory = scratch("several-on-usb");
+    let config = resolved(None, usbmuxd(&directory, Some(&["AAAA", "BBBB"])))
+        .await
+        .unwrap();
+    assert!(!config.is_wifi());
+    let directory = scratch("selected-on-usb");
+    let config = resolved(Some("BBBB"), usbmuxd(&directory, Some(&["AAAA", "BBBB"])))
+        .await
+        .unwrap();
+    assert!(!config.is_wifi());
+    assert_eq!(config.selected_device(), Some("BBBB"));
+}
+
+#[tokio::test]
+async fn no_phone_on_usb_looks_over_wifi_as_wifi_does() {
+    let directory = scratch("none-on-usb");
+    // The phone usbmuxd lists over the network is not on USB.
+    let config = resolved(None, usbmuxd(&directory, Some(&[])))
+        .await
+        .unwrap();
+    assert_eq!(config.wifi_fallback(), Some(NoUsbPhone::NotListed));
+    assert!(config.is_wifi());
+    // A command printed for later looks on USB again, then over Wi-Fi.
+    assert_eq!(config.command_options(), "");
+    scope(config, async {
+        let wifi = wifi_config().unwrap().unwrap();
+        assert_eq!(wifi.address, None);
+        assert_eq!(wifi.pairing_records, Path::new("/var/lib/lockdown"));
+        assert_eq!(
+            wifi.remembered.as_deref(),
+            Some(Path::new("/tmp/remembered"))
+        );
+    })
+    .await;
+    // The selected phone missing from USB is looked for over Wi-Fi, even
+    // with another one plugged in.
+    let directory = scratch("other-on-usb");
+    let config = resolved(Some("BBBB"), usbmuxd(&directory, Some(&["AAAA"])))
+        .await
+        .unwrap();
+    assert_eq!(config.wifi_fallback(), Some(NoUsbPhone::NotListed));
+    assert_eq!(config.selected_device(), Some("BBBB"));
+}
+
+#[tokio::test]
+async fn a_stopped_usbmuxd_looks_over_wifi_and_a_failing_one_is_an_error() {
+    let directory = scratch("stopped");
+    let config = resolved(None, directory.join("no-usbmuxd").into_os_string())
+        .await
+        .unwrap();
+    assert_eq!(config.wifi_fallback(), Some(NoUsbPhone::NoUsbmuxd));
+    // A usbmuxd that is there but does not answer is not taken for no phone.
+    let directory = scratch("failing");
+    assert!(resolved(None, usbmuxd(&directory, None)).await.is_err());
+    // A socket address that is not one is refused, as on USB.
+    assert!(resolved(None, "relative.sock".into()).await.is_err());
+}
+
+#[tokio::test]
+async fn chosen_wifi_is_kept_as_chosen() {
+    let address: IpAddr = "192.0.2.16".parse().unwrap();
+    let chosen = Config::new(None, Some("relative.sock".into()))
+        .unwrap()
+        .over_wifi(Some(address), None);
+    // No usbmuxd is asked, so the socket address is not even checked.
+    let config = chosen
+        .or_wifi(Some("/tmp/remembered".into()))
+        .await
+        .unwrap();
+    assert!(config.is_wifi());
+    assert_eq!(config.wifi_fallback(), None);
+    assert_eq!(config.command_options(), " --wifi-address 192.0.2.16");
+    let bonjour = Config::default().over_wifi(None, None);
+    assert_eq!(bonjour.command_options(), " --wifi");
 }

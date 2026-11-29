@@ -109,6 +109,28 @@ fn unreadable_record_fails_without_echoing_its_contents() {
     assert!(!error.contains("secret"));
 }
 
+#[tokio::test]
+async fn a_list_after_no_phone_on_usb_hides_only_a_wifi_that_cannot_be_searched() {
+    let temp = Temp::new();
+    let config = |pairing_records: PathBuf| WifiConfig {
+        address: None,
+        pairing_records,
+        remembered: None,
+        fallback: Some(super::super::NoUsbPhone::NotListed),
+    };
+    // No pairing record folder, or none in it: nothing to search with, so
+    // nothing is listed, where a chosen Wi-Fi says so.
+    let missing = config(temp.0.join("missing"));
+    assert!(list(&missing).await.is_err());
+    assert!(list_if_searchable(&missing).await.unwrap().is_empty());
+    let empty = config(temp.0.clone());
+    assert!(list_if_searchable(&empty).await.unwrap().is_empty());
+    // A record that cannot be read is reported either way.
+    fs::write(temp.0.join("00008140-AAAA.plist"), b"not a record").unwrap();
+    let error = list_if_searchable(&empty).await.err().unwrap();
+    assert!(error.to_string().contains("is unreadable"), "{error:#}");
+}
+
 #[test]
 fn auth_tags_name_the_record_whose_host_id_derived_them() {
     let temp = Temp::new();

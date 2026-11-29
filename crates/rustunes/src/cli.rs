@@ -51,10 +51,12 @@ struct Cli {
     /// Select an exact device identifier from device list.
     #[arg(long, global = true, value_name = "UDID")]
     device: Option<String>,
-    /// Reach the phone over Wi-Fi instead of USB. It must have been paired and
-    /// trusted over USB once and be on this network; it is found by Bonjour and
-    /// secured with the pairing record usbmuxd saved. Have it awake the first
-    /// time: after that it is woken even while locked.
+    /// Reach the phone over Wi-Fi, even while it is plugged in. Without this,
+    /// rustunes uses USB and looks over Wi-Fi only when no iPhone is connected
+    /// over USB. It must have been paired and trusted over USB once and be on
+    /// this network; it is found by Bonjour and secured with the pairing
+    /// record usbmuxd saved. Have it awake the first time: after that it is
+    /// woken even while locked.
     #[arg(long, global = true)]
     wifi: bool,
     /// Reach the phone over Wi-Fi at this address instead of finding it by
@@ -588,8 +590,9 @@ enum LibraryCommand {
 
 #[derive(Subcommand)]
 enum DeviceCommand {
-    /// List USB identifiers, or with --wifi the paired phones answering on this
-    /// network, without starting a phone service.
+    /// List USB identifiers, or with --wifi (or with no phone on USB) the
+    /// paired phones answering on this network, without starting a phone
+    /// service.
     List {
         #[arg(long)]
         json: bool,
@@ -697,12 +700,30 @@ async fn run_parsed(cli: Cli) -> Result<ExitCode> {
         | Command::Clear { options } => options.json(),
         _ => false,
     };
-    let engine = configured_engine_output(device_config(&cli)?, deletion_json);
+    let mut device = device_config(&cli)?;
+    if falls_back_to_wifi(&cli, device.socket_set()) {
+        device = device.or_wifi(wifi_memory()).await?;
+    }
+    let fallback = device.wifi_fallback();
+    let named = device.selected_device().is_some();
+    if let Some(reason) = fallback {
+        notice(
+            "looking_over_wifi",
+            machine::Level::Info,
+            if named {
+                "The iPhone you chose is not connected over USB; looking for it over Wi-Fi"
+            } else {
+                "No iPhone connected over USB; looking for it over Wi-Fi"
+            },
+            serde_json::json!({"usbmuxd_running": reason == engine::NoUsbPhone::NotListed}),
+        )?;
+    }
+    let find_first = device.is_wifi() && reaches_phone(&cli.command);
+    let engine = configured_engine_output(device, deletion_json);
     let cache = fingerprint_cache(cli.full_readback);
     if let Ok(state) = default_state_directory() {
         source_reads::persist(state.join("source-cache"), !cli.full_readback);
     }
-    let find_first = (cli.wifi || cli.wifi_address.is_some()) && reaches_phone(&cli.command);
     if find_first && machine::enabled() {
         machine::phase("find_device", Some("Finding the phone over Wi-Fi".into()))?;
     }
@@ -720,9 +741,16 @@ async fn run_parsed(cli: Cli) -> Result<ExitCode> {
         if find_first {
             // Waking and holding a Wi-Fi phone takes longer than the bounds
             // later operations allow for discovery; they reuse what it found.
-            timeout(WIFI_DISCOVERY, device::provider())
+            let found = timeout(WIFI_DISCOVERY, device::provider())
                 .await
-                .context("timed out finding the phone over Wi-Fi")??;
+                .context("timed out finding the phone over Wi-Fi")
+                .and_then(|found| found);
+            if let Err(error) = found {
+                return Err(match fallback {
+                    Some(reason) => error.context(not_found(reason, named)),
+                    None => error,
+                });
+            }
         }
         // Boxed: the commands nest futures deeper than the compiler's layout
         // query limit allows when the binary lays out the whole run.
@@ -912,7 +940,44 @@ fn reaches_phone(command: &Command) -> bool {
     )
 }
 
-/// USB unless --wifi or --wifi-address chose Wi-Fi.
+/// Whether a command that did not choose Wi-Fi looks for the phone there when
+/// none is connected over USB: one that reaches the phone, or lists phones.
+/// A socket set by `USBMUXD_SOCKET_ADDRESS` names the one usbmuxd to use, so
+/// with it rustunes keeps to USB (which also keeps tests run against a
+/// stand-in usbmuxd off this network).
+fn falls_back_to_wifi(cli: &Cli, socket_set: bool) -> bool {
+    !(cli.wifi || cli.wifi_address.is_some())
+        && !socket_set
+        && (reaches_phone(&cli.command)
+            || matches!(
+                cli.command,
+                Command::Device {
+                    view: DeviceCommand::List { .. }
+                }
+            ))
+}
+/// The error of a run that found the phone neither over USB nor over Wi-Fi,
+/// above the reason Wi-Fi gave: the phone `--device` names when `named`, or
+/// any phone.
+fn not_found(reason: engine::NoUsbPhone, named: bool) -> String {
+    let (usb, wifi) = if named {
+        (
+            "the iPhone you chose is not connected over USB",
+            "it was not found over Wi-Fi",
+        )
+    } else {
+        ("no iPhone connected over USB", "none found over Wi-Fi")
+    };
+    match reason {
+        engine::NoUsbPhone::NotListed => format!("{usb}, and {wifi}"),
+        engine::NoUsbPhone::NoUsbmuxd => format!(
+            "{usb} (usbmuxd is not running; {}), and {wifi}",
+            engine::START_USBMUXD
+        ),
+    }
+}
+/// USB unless --wifi or --wifi-address chose Wi-Fi; `or_wifi` then takes
+/// Wi-Fi when no phone is on USB.
 fn device_config(cli: &Cli) -> Result<engine::DeviceConfig> {
     let config = usb_config(cli.device.clone())?;
     Ok(if cli.wifi || cli.wifi_address.is_some() {

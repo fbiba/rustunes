@@ -555,9 +555,31 @@ fn no_answer(wake: &Wake) -> String {
 /// opening a session.
 pub(super) async fn list(config: &WifiConfig) -> Result<Vec<Listed>> {
     let records = records(&config.pairing_records, None)?;
-    let wake = Remembered(config.remembered.clone()).known(&records);
+    answering(config, &records).await
+}
+
+/// `list`, for a run that looks over Wi-Fi only because no phone is on USB:
+/// none when Wi-Fi cannot be searched here (no pairing record, no Bonjour).
+/// Any other failure, such as an unreadable pairing record, is returned.
+pub(super) async fn list_if_searchable(config: &WifiConfig) -> Result<Vec<Listed>> {
+    let unsearchable = |error: anyhow::Error| {
+        tracing::info!("No phones listed over Wi-Fi: {error:#}");
+        Ok(Vec::new())
+    };
+    let records = match records(&config.pairing_records, None) {
+        Ok(records) => records,
+        Err(error) if error.downcast_ref::<NoRecords>().is_some() => return unsearchable(error),
+        Err(error) => return Err(error),
+    };
+    // Past the records, only Bonjour fails.
+    answering(config, &records).await.or_else(unsearchable)
+}
+
+/// The phones of `records` answering Bonjour.
+async fn answering(config: &WifiConfig, records: &[Record]) -> Result<Vec<Listed>> {
+    let wake = Remembered(config.remembered.clone()).known(records);
     wake.unicast();
-    Ok(browse(&records, None, &wake)
+    Ok(browse(records, None, &wake)
         .await?
         .into_iter()
         .map(|(udid, answer)| Listed {
@@ -566,6 +588,19 @@ pub(super) async fn list(config: &WifiConfig) -> Result<Vec<Listed>> {
         })
         .collect())
 }
+
+/// A pairing-record failure that means there is none: the folder is missing
+/// or holds no record. It reads as its message.
+#[derive(Debug)]
+struct NoRecords(String);
+
+impl std::fmt::Display for NoRecords {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NoRecords {}
 
 /// One usbmuxd pairing record: the phone's UDID (the file name) and secrets.
 struct Record {
@@ -580,8 +615,14 @@ fn records(directory: &Path, selected: Option<&str>) -> Result<Vec<Record>> {
             directory.display()
         )
     };
+    let entries = match std::fs::read_dir(directory) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Err(anyhow::Error::new(error).context(NoRecords(unreadable())));
+        }
+        entries => entries.with_context(unreadable)?,
+    };
     let mut records = Vec::new();
-    for entry in std::fs::read_dir(directory).with_context(unreadable)? {
+    for entry in entries {
         let path = entry.with_context(unreadable)?.path();
         let Some(udid) = path
             .file_name()
@@ -617,17 +658,18 @@ fn records(directory: &Path, selected: Option<&str>) -> Result<Vec<Record>> {
         });
     }
     records.sort_by(|a, b| a.udid.cmp(&b.udid));
-    match selected {
-        Some(selected) => ensure!(
-            !records.is_empty(),
-            "no pairing record for {selected} in {}; pair and trust it over USB first",
-            directory.display()
-        ),
-        None => ensure!(
-            !records.is_empty(),
-            "no pairing records in {}; pair and trust the phone over USB first",
-            directory.display()
-        ),
+    if records.is_empty() {
+        return Err(NoRecords(match selected {
+            Some(selected) => format!(
+                "no pairing record for {selected} in {}; pair and trust it over USB first",
+                directory.display()
+            ),
+            None => format!(
+                "no pairing records in {}; pair and trust the phone over USB first",
+                directory.display()
+            ),
+        })
+        .into());
     }
     Ok(records)
 }

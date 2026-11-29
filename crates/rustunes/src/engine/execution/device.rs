@@ -1,6 +1,8 @@
 //! Discovery over USB (usbmuxd) or Wi-Fi (Bonjour and a direct TCP
-//! connection). Selection is fixed before the first provider lookup; pairing
-//! records are read, never created or repaired by this module.
+//! connection). Selection is fixed before the first provider lookup: Wi-Fi
+//! when the caller chose it, or when `Config::or_wifi` found the phone missing
+//! from USB. Pairing records are read, never created or repaired by this
+//! module.
 mod lock;
 mod wifi;
 
@@ -43,19 +45,39 @@ struct WifiConfig {
     address: Option<IpAddr>,
     pairing_records: PathBuf,
     remembered: Option<PathBuf>,
+    /// Why Wi-Fi was taken without being chosen, if it was.
+    fallback: Option<NoUsbPhone>,
+}
+/// Why a run that did not choose Wi-Fi reaches the phone over it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NoUsbPhone {
+    /// usbmuxd lists no phone over USB, or not the selected one.
+    NotListed,
+    /// Nothing serves usbmuxd's socket. Most distributions start usbmuxd only
+    /// while an iPhone is plugged in.
+    NoUsbmuxd,
 }
 impl Config {
     pub(crate) fn selected_device(&self) -> Option<&str> {
         self.selected.as_deref()
     }
+    /// Whether the caller named the usbmuxd socket to use.
+    pub(crate) fn socket_set(&self) -> bool {
+        self.socket.is_some()
+    }
     /// The global options that reach the phone as this configuration does,
     /// for a command printed for the user to run next: ` --wifi` or
-    /// ` --wifi-address IP`, and nothing over USB. `--device` is left out so
-    /// that the phone's identifier is never printed; with several phones
-    /// attached, the printed command then asks for it.
+    /// ` --wifi-address IP`, and nothing over USB or over a Wi-Fi taken
+    /// because the phone was not on USB (the printed command looks there
+    /// again). `--device` is left out so that the phone's identifier is never
+    /// printed; with several phones attached, the printed command then asks
+    /// for it.
     pub(crate) fn command_options(&self) -> String {
         match &self.wifi {
-            None => String::new(),
+            None
+            | Some(WifiConfig {
+                fallback: Some(_), ..
+            }) => String::new(),
             Some(WifiConfig {
                 address: Some(address),
                 ..
@@ -86,8 +108,50 @@ impl Config {
             address,
             pairing_records: wifi::PAIRING_RECORDS.into(),
             remembered,
+            fallback: None,
         });
         self
+    }
+    /// Unless Wi-Fi is chosen already: keep USB while the selected phone, or
+    /// with none selected any phone, is connected there; otherwise reach it
+    /// over Wi-Fi as `over_wifi(None, remembered)` does. Only usbmuxd's device
+    /// list is read; no phone service is opened. Several phones on USB keep
+    /// USB, which then asks for `--device`. A usbmuxd that is not running
+    /// counts as no phone on USB; any other usbmuxd error is returned.
+    pub async fn or_wifi(self, remembered: Option<PathBuf>) -> Result<Self> {
+        if self.wifi.is_some() {
+            return Ok(self);
+        }
+        let address = socket_address(self.socket.clone())?;
+        let missing = match enumerate(&address).await {
+            Ok(usb) => {
+                let listed = match &self.selected {
+                    Some(selected) => usb.iter().any(|device| &device.udid == selected),
+                    None => !usb.is_empty(),
+                };
+                (!listed).then_some(NoUsbPhone::NotListed)
+            }
+            Err(error) if error.downcast_ref::<IdeviceError>().is_some_and(stopped) => {
+                Some(NoUsbPhone::NoUsbmuxd)
+            }
+            Err(error) => return Err(error),
+        };
+        let Some(reason) = missing else {
+            return Ok(self);
+        };
+        let mut config = self.over_wifi(None, remembered);
+        if let Some(wifi) = &mut config.wifi {
+            wifi.fallback = Some(reason);
+        }
+        Ok(config)
+    }
+    /// Whether the phone is reached over Wi-Fi, chosen or taken.
+    pub fn is_wifi(&self) -> bool {
+        self.wifi.is_some()
+    }
+    /// Why Wi-Fi was taken although it was not chosen (`or_wifi`).
+    pub fn wifi_fallback(&self) -> Option<NoUsbPhone> {
+        self.wifi.as_ref().and_then(|wifi| wifi.fallback)
     }
     /// Lock each phone a run reaches with a file in `directory`, so that no
     /// other run uses it at the same time (see `lock`).
@@ -278,12 +342,15 @@ fn stopped(error: &IdeviceError) -> bool {
         std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
     ))
 }
+/// What starts usbmuxd when it is not running.
+pub const START_USBMUXD: &str =
+    "plug the iPhone in, which starts usbmuxd on most distributions, or install usbmuxd";
 async fn enumerate(address: &UsbmuxdAddr) -> Result<Vec<UsbmuxdDevice>> {
     let mut mux = address.connect(0).await.map_err(|error| {
         let context = if stopped(&error) {
-            "connecting to usbmuxd, which is not running; plug the iPhone in (on most distributions that starts usbmuxd) or install usbmuxd, then run again"
+            format!("connecting to usbmuxd, which is not running; {START_USBMUXD}, then run again")
         } else {
-            "connecting to usbmuxd"
+            "connecting to usbmuxd".to_owned()
         };
         anyhow::Error::new(error).context(context)
     })?;
@@ -436,6 +503,9 @@ pub struct Listed {
     pub transport: Transport,
 }
 /// USB devices from usbmuxd, or paired phones answering Bonjour over Wi-Fi.
+/// When Wi-Fi was taken only because no phone was on USB, a Wi-Fi that cannot
+/// be searched (no pairing records, no Bonjour) lists nothing; any other
+/// failure, such as an unreadable pairing record, is returned as with --wifi.
 pub async fn devices() -> Result<Vec<Listed>> {
     match wifi_config()? {
         None => Ok(usb_devices()
@@ -446,6 +516,7 @@ pub async fn devices() -> Result<Vec<Listed>> {
                 transport: Transport::Usb,
             })
             .collect()),
+        Some(config) if config.fallback.is_some() => wifi::list_if_searchable(&config).await,
         Some(config) => wifi::list(&config).await,
     }
 }
