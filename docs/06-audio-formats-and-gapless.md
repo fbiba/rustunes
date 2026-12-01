@@ -135,7 +135,20 @@ AAC is 502 for every common AAC-LC file, not 501. FLAC and PCM are separate numb
   | "FLAC audio file" | 0 (the phone does not know the string) | test insert |
 
   Kind 0 does not stop the track from playing. Its `is_supported_type` was 1, which says little: no code examined writes that column, which a migrated library declares with the default 1 and a library built new lacks (chapter 04, section 4.1).
-- Not tried: Protected AAC, Purchased AAC, Audible. Their strings are INFERRED from iTunes naming and their phone ids are unknown.
+- CONFIRMED (code of iOS 27.2, build 24B119; not exercised on a phone). The phone maps the string to the id with `_ML3KindForString` (`0x1d1b13e98`), which the insert importer calls from `ML3ITunesSyncTrackImportItem::_getCurrentTrackLocationKind` (`0x1d1ab316c`). Two tables are built once by the block at `0x1d1b141b8`: 58 current strings and 52 older strings. Both come from the phone's own localisation table (keys such as `AAC_AUDIO_FILE_KIND` and `AAC_AUDIO_FILE_KIND_OLD`). The lookup tries the current strings first and the older ones second. A string in neither gives 0. So a match depends on the phone's language, and the two strings Apple's sync sent ("Apple Lossless audio file", "MPEG audio file") are the older forms. The ids run from 1 to 62 and none has a FLAC string, which is why the FLAC kind is 0.
+- The English older-form text, read from the iOS 15.8.8 table (the 27.2 table was not read), gives these ids for formats that were never sent:
+
+  | String (older form, English) | Phone id |
+  | --- | --- |
+  | "MPEG-4 audio file" | 7 |
+  | "Protected MPEG-4 audio file", "Purchased MPEG-4 audio file" | 8, 9 |
+  | "Protected AAC audio file", "Purchased AAC audio file", "Matched AAC audio file" | 13, 14, 15 |
+  | "Protected Apple Lossless audio file" | 27 |
+  | "Ringtone" | 34 |
+  | "Audible file" | 35 and 49 (two ids carry this string; which one a lookup returns was not worked out) |
+  | "Sound Designer II audio file", "WMA audio file", "CAF audio file" | 46, 61, 62 |
+
+  The strings Apple Devices sends for these formats come from the library and were never captured. That they are the older forms is INFERRED from the two captured strings.
 - Apple's own `location` dictionary is larger than a kind alone: `location_type` `"FILE"`, `extension` (OSType text such as `"M4A "`, `"MP3 "`), `date_created`, `file_size` and the full permanent path, for example `iTunes_Control/Music/F02/KWZT.m4a` and `.../F40/HQVN.mp3` (so the host, not the phone, picks `Fxx/XXXX.ext`). The builder code is at `0x140462421` to `0x140462518`. A location with only `kind` and the destination path was enough for every format sent.
 
 ## 7. Containers and on-device file extensions
@@ -156,7 +169,7 @@ CONFIRMED.
   `.aac`, `.adts`, `.opus`, `.ogg` are not in the table.
 - File type to device extension (switch at `0x140495224`): `M4A `, `M4B `, `M4P `, `M4R ` to `m4a`, `m4b`, `m4p`, `m4r`; `MPG2` and `MPG3` to `mp3`; `WAVE` to `wav`; `AIFF` to `aif`; `flac` to `flac`; `AUDB` to `aa`; `AUDX` to `aax`; `MP4 ` to `mp4`; `M4V ` to `m4v`; `MooV` to `mov`; `3gp`, `3g2`; `epub`; `PDF ` to `pdf`; `WMA ` to `wma`; `iboo` to `ibooks`; `ite `; `itlp`. An unknown type has no extension and the track is not synced. An `.m4a` source flagged as a ringtone becomes `M4R ` (`0x1404951af`).
 - ALAC, AAC, HE-AAC and xHE-AAC all share `.m4a`. `.m4b` and `.m4p` are chosen from the source extension, not from the codec.
-- Destination names accepted by the phone: `.m4a`, `.mp3` (CONFIRMED from Apple traffic); `.aif`, `.wav`, `.flac` (CONFIRMED on the phone). An earlier experiment found the phone rejects `.mp3` at a host path that expects `.m4a` ("unsupported permanent filename"), so the extension must match the codec. `.m4b` and `.m4p` as destinations are untested.
+- Destination names accepted by the phone: `.m4a`, `.mp3` (CONFIRMED from Apple traffic); `.aif`, `.wav`, `.flac` (CONFIRMED on the phone). An earlier experiment found the phone rejects `.mp3` at a host path that expects `.m4a` ("unsupported permanent filename"), so the extension must match the codec. `.m4b` and `.m4p` as destinations are untested. The phone has a list of media-asset extensions (`_ML3MediaAssetFileExtensions`, `0x1d1b3ac2c`, 24B119): `mp3`, `m4a`, `m4p`, `aa`, `aax`, `mp4`, `m4v`, `mov`, `m4b` and two package types. No lifted image calls it, and it lacks `wav`, `aif` and `flac`, which the phone accepts, so it is not the test for a destination name. The refusal text "unsupported permanent filename" is not in any of the nine lifted phone binaries, so the check itself was not found.
 
 ## 8. `avformat_info` per codec
 
@@ -182,6 +195,8 @@ The builder (`0x1404638d0` to `0x140463996`, `0x140462041` to `0x1404620c8`, `0x
 
 The plist has no `is_vbr`, `codec_subtype` or `data_kind` key. The phone table `item_playback` has `codec_type`, `codec_subtype`, `data_kind` and `format`, but every row from Apple Devices and from later test inserts leaves them 0 or NULL. The VBR flag (bit 4 of `[+0x49]`, folded into flag bit `0x2` by `0x1403a2930`) is used only for the accept check and is not sent. CONFIRMED.
 
+The phone's importer for `insert_track` (`ML3ITunesSyncTrackImportItem::_getFoundationValue`, `0x1d1aaf710`) takes only these keys from `avformat_info`: `audio_format`, `bit_rate`, `sample_rate`, `duration`, the four `gapless_*` keys and `volume_normalization_energy`. It checks only that each is a number. It reads `codec_type`, `codec_subtype`, `data_kind` and `format` from the `item` dictionary, which is why those columns stay empty when the sender omits them. The strings `channels`, `analysis_inhibit_flags`, `audio_fingerprint` and `is_transcoded` do not occur in the string references of the iTunes-sync importer classes of `MusicLibrary` (code span `0x1d1aadfe4` to `0x1d1b98b74`), so the phone does not read those keys there. CONFIRMED in the code of 24B119; not exercised on a phone. Other code of the phone may still read them.
+
 ### 8.2 MP4 family (ALAC, AAC, HE-AAC, xHE-AAC)
 
 - The MP4 importer parses the freeform `iTunSMPB` atom (`0x1403c5dc5`, parser `0x1403c3024`). It requires exactly 116 characters (12 space-separated hex fields: one unused, delay, padding, a 16-hex-digit original sample count, and so on); a zero sample count rejects it. Delay and padding are stored at `[+0x54]` and `[+0x68]` of the importer's private record. `iTunNORM` (`0x1403c5cfe`) feeds the Sound Check energy. No `elst`, `sgpd` or roll handling was found by name.
@@ -205,18 +220,18 @@ gapless_last_frame_resynch 4047097, volume_normalization_energy 1792
 
 Decision function: `0x140495790` (file type, track instance, device context; status in `r15d`). Status names come from the table behind `0x1408dcc60`: NoProblem 0, RequiresTranscoding 1, UnsupportedFileType 11, UnsupportedAudioFormat 13, UnsupportedSampleRate 15, UnsupportedBitRate 16, VariableBitRateNotSupported 17, UnsupportedNumChannels 49, and others. CONFIRMED.
 
-1. **Early refusals** (`0x140495937` to `0x14049596f`): subscription (Apple Music) tracks (`IsSubscriptionMusicTrack` 55, podcast 66), family-sharing tracks (54), ringtones over 40,000 ms (42, `0x140495bce`). Cloud and remote statuses (46, 47) exist; where they are raised was not traced.
+1. **Early refusals** (`0x140495937` to `0x14049596f`): subscription (Apple Music) tracks (`IsSubscriptionMusicTrack` 55, podcast 66), family-sharing tracks (54), ringtones over 40,000 ms (42, `0x140495bce`). Cloud and remote statuses (46, 47) exist. The decision function does not raise them (no `0x2e` or `0x2f` in it); where they are raised was not traced.
 2. **File type switch** (`r12d` = OSType): `M4A `, `M4B `, `M4P `, `M4R ` go to the audio check with the codec from the `audio_format` number. `AUDB` and `AUDX` go to the Audible check (`aa2`, `aa3`, `aa4`, `aax`, anything else is 13). `MPG2` and `MPG3` accept only `audio_format` 301 to 303 with codec `mp3 `. `AIFF` uses codec `aiff`; `WAVE` uses `wave`; `flac` uses `flac`. `M4V `, `MP4 `, `MooV`, 3gp go to the video path. Everything else (`WMA `, `caff`, unknown) gives status 11.
 3. **Capability check** `0x1403b35f4(deviceClass, deviceCodec, codecList, isProtected, bitRate, sampleRate, channels, flags)` against the device's codec list (36-byte entries):
    - no entry for the codec and no wildcard `'****'` entry: status 13;
    - protected file but `supportsEncryption` false: 11; VBR file but `supportsVBR` false: 17;
    - sample rate (if non-zero) below `MinimumSampleRate` or above `MaximumSampleRate`: 15;
    - bit rate below `MinimumBitRate` or above `MaximumBitRate` (protected) or `MaximumUnencryptedBitRate` (unprotected): 16;
-   - channels: 1 needs `Mono`, 2 needs `Stereo`, otherwise `Multichannel`: 49;
+   - channels: 1 needs `Mono` and 2 needs `Stereo`, else 49. More than 2 channels with `Multichannel` false gives 49 only when the device class is `'iPod'`; for any other class, iPhone and iPad included, the check lets them pass (`0x1403b3759` to `0x1403b3765`). CONFIRMED in the code and disassembly of 24088;
    - an extra rule only for device class `'iPod'` (not iPhone or iPad) and codecs `aac ` and `alac`: the sample rate must be one of 8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100, 48000, 64000, 88200, 96000 Hz (`0x1403b3789` to `0x1403b37f4`), else 15;
-   - `MaximumBitDepth` is parsed into the entry but **not used** by either audio check function (`0x1403b35f4`, `0x1403b4438`). High-resolution limits (24-bit, above 48 kHz) are therefore expressed only through the sample-rate and bit-rate limits of the device entry. INFERRED from the absence of a reader.
-4. **Entry defaults** (`0x1403b2e6c`): VBR, mono, stereo and multichannel all true; minimum sample rate 0; maximum sample rate 48,000 Hz; bit-rate limits unlimited. If the device dictionary has no `MaximumSampleRate`, devices of class iPad, iPhone or iPod (`0x1404ca5bc`) get unlimited (`FLT_MAX`, `0x14051af93`). `haac` is cloned from `aac ` with the maximum sample rate times 2 (`0x1403b3560`, constant `2.0f`). Audible gets `aa2`, `aa3`, `aa4` from the keys `Type2`, `Type3`, `Type4` and `aax` from `AAC` inside an `Audible` dictionary (`0x14051ae30`). CONFIRMED.
-5. **Where the device list comes from.** The consumers are CONFIRMED: the dictionary keys `AudioCodecs`, `VideoCodecs`, `VoiceMemoFormats` (`0x14051c9bc`, `0x14051cace`, `0x14051cd6e`). Per-codec keys (table at `0x140916430`): `MinimumSampleRate`, `MaximumSampleRate`, `MinimumBitRate` / `MinimumDataRate`, `MaximumBitRate` / `MaximumDataRate`, `MaximumUnencryptedBitRate` / `...DataRate`, `MaximumBitDepth`, `Mono`, `Stereo`, `Multichannel`, `VariableBitRate`, `LC/VariableBitRate`. Codec names accepted by `0x1403b31ac`: `MP3`, `AAC`, `WAV`, `AIFF`, `AppleLossless`, `AC3`, `EnhancedAC3`, `FLAC`, `USAC` (plus `...AudioCodecInfo` aliases) and `Audible`. An unknown name is a logged assertion, so Opus, WMA and similar codecs cannot be advertised. The device must also advertise AAC and the three Audible types, or the whole device record fails validation (`0x14051eb7e`, `0x14051eb3e`). The code that fetches the dictionary from the phone was not found, but the phone itself exposes it (section 10).
+   - `MaximumBitDepth` is parsed into the entry (offset `0x20`, key table at `0x140917430`) and copied with it (`0x1403b301c`, `0x1403b34d8`), but **nothing reads it**. The only code that reads entries of the audio list is `0x1403b35f4`. The lookup by codec (`0x1403b2ea0`) has three callers: they test that an entry exists or set its `AppleDRM` flag. The function `0x1403b4438`, which an earlier reading counted as a second audio check, is the capability check for video files (it walks the video codec list and calls `0x1403b35f4` for the audio track). High-resolution limits (24-bit, above 48 kHz) are therefore expressed only through the sample-rate and bit-rate limits of the device entry. CONFIRMED in the code of 24088 (a negative result: the agent was searched for every access to the 36-byte entry layout).
+4. **Entry defaults** (`0x1403b2e6c`): VBR, mono, stereo and multichannel all true; minimum sample rate 0; maximum sample rate 48,000 Hz; bit-rate limits unlimited. If the device dictionary has no `MaximumSampleRate`, devices of class iPad, iPhone or iPod (`0x1404ca5bc`) get unlimited (`FLT_MAX`, `0x14051af93`). `haac` is cloned from `aac ` with the maximum sample rate times 2 (function `0x1403b34d8`, constant `2.0f` at `0x1403b3560`); it does so only if the list has `aac ` and no `haac`. A list holds at most 20 codecs (assertion `numCodecs < 20`). Audible gets `aa2`, `aa3`, `aa4` from the keys `Type2`, `Type3`, `Type4` and `aax` from `AAC` inside an `Audible` dictionary (`0x14051ae30`). CONFIRMED.
+5. **Where the device list comes from.** The consumers are CONFIRMED: the dictionary keys `AudioCodecs`, `VideoCodecs`, `VoiceMemoFormats` (`0x14051c9bc`, `0x14051cace`, `0x14051cd6e`). Per-codec keys (table at `0x140916430`): `MinimumSampleRate`, `MaximumSampleRate`, `MinimumBitRate` / `MinimumDataRate`, `MaximumBitRate` / `MaximumDataRate`, `MaximumUnencryptedBitRate` / `...DataRate`, `MaximumBitDepth`, `Mono`, `Stereo`, `Multichannel`, `VariableBitRate`, `LC/VariableBitRate`. Codec names accepted by `0x1403b31ac`: `MP3`, `AAC`, `WAV`, `AIFF`, `AppleLossless`, `AC3`, `EnhancedAC3`, `FLAC`, `USAC` (plus `...AudioCodecInfo` aliases) and `Audible`. An unknown name is a logged assertion, so Opus, WMA and similar codecs cannot be advertised. The device must also advertise AAC and the three Audible types, or the whole device record fails validation (`0x14051eb7e`, `0x14051eb3e`). The dictionary is fetched when the device is attached. The function `0x1405bbd50` reads the lockdown domain `com.apple.mobile.iTunes` of the device (`AMDeviceCopyValueWithError`, through `0x1405ba400`) and removes `FireWireGUID`. The agent calls the result the checkpoint data. The device record parser `0x14051c964` (called from `0x14051e410`) reads `AudioCodecs`, `VideoCodecs` and `VoiceMemoFormats` from it. CONFIRMED in the code of 24088. On the phone, lockdownd builds that domain from `MCCopyCheckpoint` (section 10), so the codec table is not in any lifted phone binary.
 6. **Convert higher bit rate songs.** Preferences `transcodeSongs` (bool) and `transcodeBitRate` (128, 192 or 256 kb/s; strings `Transcode 128/192/256`; threshold WORD at context `+0xe016`). With the option on (`0x140495915`, `[ctx+0x392]` and the per-sync flag) and the track not protected:
    - M4A, M4B, M4P (including ALAC and AAC), MP3 and FLAC: if the capability check fails **or** the bit rate exceeds the threshold, the result is RequiresTranscoding (1), except ringtones;
    - WAV: bit rate over the threshold gives 1, else the normal `wave` check;
@@ -241,13 +256,15 @@ CONFIRMED (read from the phone over Wi-Fi). The dictionary that AMP checks again
 | `AMR` | Codec `samr`, 8000 Hz mono 16-bit (voice memos) |
 | `Audible` | AAC, Type2, Type3, Type4 (Type1 false) |
 
+In 24B119, lockdownd serves this domain from `MCCopyCheckpoint`, a call into ManagedConfiguration (domain dump `0x100022644`, single key `0x100021280`). The table is therefore built outside the lifted binaries, and the entries above come from the phone read only. CONFIRMED for the call, not for the contents.
+
 Read with the rules of section 9 (iPhone class, so a missing `MaximumSampleRate` means no limit):
 
 - MP3: MPEG-1, MPEG-2 and MPEG-2.5 Layer III, at most 320 kb/s and 48 kHz, mono or stereo, VBR allowed (there is no `VariableBitRate: false`).
 - AAC-LC (502): up to 96 kHz, VBR allowed. HE-AAC (508, 509): up to 192 kHz (the AAC entry doubled). xHE-AAC (1001): up to 96 kHz, mono or stereo.
 - ALAC (601): any sample rate, mono or stereo. FLAC (602): any sample rate, mono or stereo.
 - WAV and AIFF (701): mono or stereo. Their `MaximumBitDepth` 24 is advertised but Apple Devices never reads it (section 9).
-- Multichannel is refused for USAC, ALAC, FLAC, WAV and AIFF. AAC and MP3 leave it unset (default true for AAC; MP3 multichannel does not exist).
+- `Multichannel` false for USAC, ALAC, FLAC, WAV and AIFF has an effect in Apple Devices only for device class `iPod` (section 9). With an iPhone, the check does not refuse a file with more than two channels. AAC and MP3 leave the key unset (default true for AAC; MP3 multichannel does not exist). Whether the phone plays such a file was not tried.
 
 ## 11. Media kinds
 
@@ -362,7 +379,7 @@ The analysis used an annotated disassembly of every function quoted here, an old
 | `iTunSMPB` with field 5 bit 1 set | `field5 \| 1` first, then the analysis path overwrites everything and the word becomes `(field5 & 0xffffff) \| 3 \| 0x02000000` | |
 | No gapless info at all (bit 0 clear) | group omitted (heuristic 0) | |
 
-Bit 0 means "gapless info valid" (the builder emits the group only if bit 0 is set, `0x140463c6d`). Bit 1 and the byte value 2 are written only by the decoder-analysis path. INFERRED meaning: "resynch is real, derived by analysis". The one reader in this binary, the merge at `0x140362c2c`, keeps the library's resynch for MP3 when bit 1 is clear and the new resynch is 0. The iOS meaning of the bits is not in this binary.
+Bit 0 means "gapless info valid" (the builder emits the group only if bit 0 is set, `0x140463c6d`). Bit 1 and the byte value 2 are written only by the decoder-analysis path. INFERRED meaning: "resynch is real, derived by analysis". The one reader in this binary, the merge at `0x140362c2c`, keeps the library's resynch for MP3 when bit 1 is clear and the new resynch is 0. The iOS meaning of the bits is not in this binary. Nor is it in the lifted phone code of 24B119: `MusicLibrary` and `MediaLibraryCore` only store the four values (the importer at `0x1d1aaf710`, the `item_playback` columns) and copy them into the `MIPPlaybackInfo` protobuf class. No function there tests a bit of the word. Searching all nine lifted phone binaries for the four names finds only this column, property and protobuf plumbing. The code that uses the values is not among the lifted binaries.
 
 **6. When omitted, and tags.** The group is omitted only when no source produced gapless info (TrackInfo bit 27 clear). The analysis path always produces it for a decodable MP3, so in practice it is always sent. Delay and drain are taken from tags, in this priority: (1) ID3 COMM `iTunSMPB` (text of 115 or 116 chars, hex fields: delay, padding, 64-bit sample count, flags, resynch); (2) Xing/Info LAME tag, only when the encoder string is exactly `LAME...` and delay, padding and sample count are all non-zero; (3) an Apple `SMPB` frame marker; (4) a CRC-8 protected `0xB4` marker in the first decoded frame (Fraunhofer / iTunes style). Details and conditions are in section 13.10. Track R matches none of them (`Lavf`, padding 0).
 
@@ -405,7 +422,8 @@ file --ID3v2 callbacks--> encoder text, CDDB flag, iTunSMPB/iTunNORM          0x
 
 - AMP contains a complete Layer III decoder (`0x14041c700` frame decode, `0x14041ca18` table init, bit reservoir limit `0x700`). The message handler `0x14043e6xx` dispatches fourCC messages; message `0x65736d70` ('esmp') calls OPEN; another calls `0x14043ca60`, then `0x140439004`, then the analyzer.
 - `0x140439004(kind, stream, ITTrackInfo, TrackInfo, ...)` calls the analyzer with the library TrackInfo and then maps MPEG version and layer to `audio_format` (`0x12d` = 301 for MPEG-1 L3, `0x12e` and `0x12f` for MPEG-2 and 2.5, `0x65` to `0xc9` for L1 and L2). It also stores bit rate in `[ITTrackInfo+0x1028]`, sample rate in `[+0x1454]`, channels, and duration ms in `[ITTrackInfo+0x1014]` (the source of `item.total_time_ms`).
-- INFERRED: the order in which the library calls GetInfo and OPEN (OPEN reads the TrackInfo `+0x58` and `+0x54` that GetInfo left, `0x14043d3bd`, `0x14043da38`). Not traced up to the library caller.
+- CONFIRMED (24088): OPEN is sent by `PlayerPluginHandler::vfunc_43` (`0x14044dc8c`, through `0x140421258`). That method sends three messages to the MPEG player plugin in a row: 'play' (`0x706c6179`), 'esmp' (`0x65736d70`) and 'stop' (`0x73746f70`). OPEN also calls the analyzer (`0x140437468`, without a TrackInfo) itself when the frame-count cache (`0x140437424`) has no entry for the stream, so it does not depend on GetInfo having run.
+- INFERRED: the order in which the library calls GetInfo and OPEN (OPEN reads the TrackInfo `+0x58` and `+0x54` that GetInfo left, `0x14043d3bd`, `0x14043da38`). The caller of the virtual method above was not traced.
 
 ### 13.4 Drain: the code
 
@@ -469,7 +487,7 @@ OPEN keeps a ring of 8 qwords (`[rbp+0x17a0..0x17d8]`). After each successful fr
 
 #### 13.6.1 Frame count F (analyzer `0x140437344`)
 
-1. `0x14041d99c(frameinfo, bytes, &rem)`: `x = bytes / (kbps * 144000 / rate)`, `F0 = int(x + 0.5)`, `rem = F0 - x` (floats at `0x140a0e820`: 144000.0 for MPEG-1, 72000.0 for MPEG-2 and 2.5). `bytes = end - start + 1` (`0x140437886`), with `start` the first frame (after the ID3v2 tag; `0x14043648c` finds two consecutive consistent frames and rewinds to the first) and `end` the end of audio (ID3v1 and similar are excluded by the ID3 parser, INFERRED, plus a retry that subtracts 128-byte steps up to `0x400` at `0x1404378e9`). Track R: `x = 9690.9989`, `F0 = 9691`.
+1. `0x14041d99c(frameinfo, bytes, &rem)`: `x = bytes / (kbps * 144000 / rate)`, `F0 = int(x + 0.5)`, `rem = F0 - x` (floats at `0x140a0e820`: 144000.0 for MPEG-1, 72000.0 for MPEG-2 and 2.5). `bytes = end - start + 1` (`0x140437886`), with `start` the first frame (after the ID3v2 tag; `0x14043648c` finds two consecutive consistent frames and rewinds to the first) and `end` the end of audio. The ID3 parser (`0x140309748` in 24088) starts `end` at the file size and subtracts 128 for each trailing ID3v1 `TAG` block, again for stacked blocks, except for streams of kind 'down'. It has no APE or Lyrics3 handling. OPEN takes its `end` from it (CONFIRMED in 24088). A retry then subtracts 128-byte steps up to `0x400` (`0x1404378e9`). Track R: `x = 9690.9989`, `F0 = 9691`.
 2. If `0x14041cf50` returned true (`Xing` or `VBRI`) and its frame field is non-zero and differs from `F0`, then `F = header frames` (`0x140437ae8` to `0x140438054`).
 3. Else if `|rem| <= 0.05` and `F0 != 0`: `F = F0` (`0x140438060`).
 4. Else every frame is counted by walking the file (`0x140438430` to `0x14043850f`, `0x1404370f4` per frame).
@@ -507,7 +525,7 @@ Comparison on `buffer+1` (`0x14043d348` to `0x14043d42b`); order matters:
 
 (`neg eax; sbb ecx,ecx; and ecx,-0x30; add ecx,0x240` at `0x14043d415` to `0x14043d421` is the LAME-or-other choice.) After the table: if the CD flag is still 0, `flag = (sample rate == 44100)` (`0x14043d32d`). `startOff = delay + 529`.
 
-The "stored value" for Fraunhofer is `TrackInfo+0x58` as left by the analyzer: from a `VBRI` header the delay field minus 1152 (576 for MPEG-2) minus 529 when larger than that sum (`0x14041d401` to `0x14041d433`), copied at `0x140437c9d` only if the string is `Fraunhofer`. Because OPEN decides on the ID3 text, a VBRI file without a `Fraunhofer` ID3 text gets 528 (INFERRED consequence; could not be tested).
+The "stored value" for Fraunhofer is `TrackInfo+0x58` as left by the analyzer: from a `VBRI` header the delay field minus 1152 (576 for MPEG-2) minus 529 when larger than that sum (`0x14041d401` to `0x14041d433`), copied at `0x140437c9d` only if the string is `Fraunhofer`. Because OPEN decides on the ID3 text, a VBRI file without a `Fraunhofer` ID3 text gets 528. CONFIRMED in the code of 24088: the comparison chain at `0x14043d473` to `0x14043d553` reads only the text buffer that OPEN's own ID3 callback (`0x140436cec`) fills, and an empty buffer reaches the last case, 528. Not exercised.
 
 Separately, the analyzer reads a **second** encoder string from the Xing or Info frame itself: the 20 bytes at the "LAME tag" position, which is frame offset `4 + side_info (32 stereo, 17 mono, +2 if CRC) + 8 + 4 (frames) + 4 (bytes) + 100 (TOC) + 4 (quality)` = 156 for Track R. It is kept only when it starts `LAME`, `iTunes` or `Apple` (also `LAME` at +4), otherwise cleared (`0x14041d230`). It is used only for the tag-acceptance test of section 13.4.4, not for the delay.
 
@@ -553,7 +571,7 @@ None of the three frames is "skipped as non-audio" by the frame counter; the hea
 ### 13.12 Bit rate and Sound Check
 
 - `ITTrackInfo+0x1028` is the frame info bit rate `[frameinfo+0x10]` (`0x140439263`). The analyzer overwrites `[frameinfo+0x10]` at `0x140438360` with `(end - start + 1) * 8 / duration_ms` when a `Xing` or `VBRI` header is present (and `S+0x31` is 0), where `duration_ms = F * 1152 * 1000 / rate`. For `S+0x31 = 1` (the variant) the second frame's rate is used (`0x140437bd4`).
-- `iTunNORM` (COMM descriptor, text of 89 or 90 chars = 10 hex words, `0x1403bd92c`) is converted by `0x1403be0b0`: `g = max(w0, w1)`, `p = max(w6, w7)`; if `sqrt(1000/g) * p >= 29200` then `g = 1000 * (p/29200)^2`; if `g <= 0` then `g = 1000`; clamp to `[1, 65534]` (constants `0x140a0e544` = 1000, `0x140a0e560` = 29200, `0x140a0e574` = 65534, `0x140a0e578` = 65535). The result is `TrackInfo+0x18` (WORD), flag bit 1, merged to `TrackInstance+0x5a` (`0x140362b84`). The `sqrt` is INFERRED from the call target `0x14080532b`.
+- `iTunNORM` (COMM descriptor, text of 89 or 90 chars = 10 hex words, `0x1403bd92c`) is converted by `0x1403be0b0`: `g = max(w0, w1)`, `p = max(w6, w7)`; if `sqrt(1000/g) * p >= 29200` then `g = 1000 * (p/29200)^2`; if `g <= 0` then `g = 1000`; if `g >= 65535` then `g = 65534`; the result is cut to an integer, so a value below 1 stores 0 (constants `0x140a0e544` = 1000, `0x140a0e560` = 29200, `0x140a0e574` = 65534, `0x140a0e578` = 65535). The result is `TrackInfo+0x18` (WORD), flag bit 1, merged to `TrackInstance+0x5a` (`0x140362b84`). The square root is a direct call of `sqrtf` (24088, `0x1403be0ac`). CONFIRMED.
 - Nothing in the MPEG handler produces an energy without an `iTunNORM` tag. Track R has none (its COMM frame is 5 bytes, empty). The captured 1792 is therefore from outside this binary's file analysis. A sender does not need it (INFERRED from 42 energy-less ALAC inserts in the same capture that the phone accepted).
 
 ### 13.13 Predictions for other file kinds (UNVERIFIED)
@@ -610,6 +628,7 @@ Old = AMP 1.6.4.90 (package 1.1540.23042.0); new = AMP2 1.6.4.94 (package 1.1540
 | ID3 COMM importer | `0x1403be164` (SMPB `0x1403be526`, NORM `0x1403be4e3`) | `0x1403be160` |
 | COMM descriptor tests | `0x140305a8c` (iTun), `0x140305b18` (CDDB) | `0x140305a48`, `0x140305ad4` |
 | ID3 text decode | `0x140304dd8` | `0x140304d94` |
+| ID3v2 header and trailing ID3v1 parser | not mapped | `0x140309748` |
 | Merge TrackInfo to TrackInstance | `0x140362b58` to `0x140362c76` | `0x140362b50` |
 | Builder gapless group / SQL | `0x140463c6d` / string at file offset `0x9d52b0` | same function layout |
 | Layer III decoder entry / frame decode | `0x14041c8f0` / `0x14041c700` | `0x14041ca14` / `0x14041c824` |
@@ -623,8 +642,8 @@ Shifts by region, old to new: `0x14041xxxx` to `0x14043xxxx` +0x124; `0x1403bdxx
 - The origin of `volume_normalization_energy = 1792` for Track R. The MPEG handler, the merge, constants such as `0x700` and the energy parser were searched; nothing computes an energy from audio.
 - Real Apple traffic exists for one MP3 only (section 13.2).
 - Apple's decoder output scale and bit exactness (matters only for loud, abruptly ending tails).
-- Whether the library calls the OPEN pass for every import or only for tracks played or transcoded. The captured numbers show it ran for Track R. INFERRED: it always runs, since the group is expected for every MP3.
-- `0x140309768` (ID3v2 header parser): the end-of-audio field `[rbp+0x8528]` (ID3v1 and APE exclusion) was not read.
+- Whether the library calls the OPEN pass for every import or only for tracks played or transcoded. The captured numbers show it ran for Track R. INFERRED: it always runs, since the group is expected for every MP3. The method that sends OPEN is known (section 13.3), its caller is not.
+- The ID3 parser excludes only ID3v1 blocks from the end of audio (section 13.6.1). A file with an APE or Lyrics3 tail would have that tail counted as audio and decoded. INFERRED consequence of the absence of any handling; not tried.
 - The iOS meaning of the heuristic bits, and what the phone does with the resynch value.
 - MPEG-2 and 2.5 (302, 303) use the same code with `spf = 576`; not exercised.
 - Fraunhofer B4 marker provenance, the Apple `SMPB` frame writer, and the Xing flag-8 variant: structure only.
@@ -804,7 +823,8 @@ Static analysis of AMP and AMP2, plus the captured traffic and a phone database 
 - CONFIRMED (code). `artwork_checksum` is the same for PNG as for JPEG: the number of pictures plus the summed size of the pictures' containers (`0x1402df860`, written by the builder at `0x14046295f`). For MP4 the size is the 32-bit size field of each `covr` `data` atom, header included, so one picture gives payload + 16 + 1; for ID3 it is the APIC payload, so one picture gives payload + 1. Neither the atom type nor the MIME type is read for it. At most 128 MP4 pictures are counted.
 - CONFIRMED (code). No size, dimension or byte limit exists on the send path, and AMP parses no JPEG markers: no frame-kind, component or precision check exists. The phone's `AlbumArt` and `ImageSpecifications` capability dictionaries feed the old thumbnail route (`0x14051c83c`), not the AirTraffic upload.
 - CONFIRMED (traffic). The reference library's M4A covers were 154 baseline, 239 progressive and 4 progressive greyscale JPEGs, all 8-bit. Of the 371 Apple-inserted tracks that map to files, 130 baseline, 237 progressive and 4 progressive greyscale covers were sent with an `artwork_cache_id` and a checksum equal to the file rule, and each has its artwork token in the phone database. Apple's sync sends progressive and greyscale JPEGs as they are. No PNG cover exists in the reference library, so no Apple traffic shows one.
-- INFERRED. CMYK and 12-bit JPEGs would also be sent unchanged; none was in the traffic.
+- CONFIRMED (code, 24088). Nothing between the file and the wire looks at a JPEG's colour model or bit depth. `ArtworkCreate` (`0x1402dfb50`) keeps any data whose container type is JPEG (13) or PNG (14), if ImageIO opens it. A CMYK or 12-bit JPEG is therefore sent unchanged if ImageIO on Windows opens it. That last condition is INFERRED, since it is library behaviour and not in the lifted code. None was in the traffic.
+- CONFIRMED (code, 24088). Which picture is staged. For a file, the handler (`0x140513cc0`) takes the first picture of the artwork list (`0x1402e11fc` with index 0). The readers append pictures in the order they occur in the file (`0x1402e1294` with index `0x7fffffff`), and no ordering by picture type was found in the append function or in the APIC reader (`0x1403bdeec`). With several pictures, the first in file order is sent, whatever its type. For a library track the picture comes from the library's artwork cache (`0x140514160`); only Audible files go to the file route directly. How the library chose the cached picture was not traced.
 
 New-build equivalents (old to new): asset handler `0x140458040` to `0x140458164`; fetch `0x1404577b0` to `0x1404578d4`; library route `0x140514038` to `0x140514160`; file route `0x140513b98` to `0x140513cc0`; write callback `0x1404587d8` to `0x1404588fc`; `ArtworkCreate` `0x1402df988` to `0x1402df930` and `0x1402dfba8` to `0x1402dfb50` (same type test and PNG branch); checksum `0x1402df860` to `0x1402df808`; MP4 `covr` sizes `0x1407174a4` to `0x1407175fc`; ID3 APIC count `0x1403bdef0` to `0x1403bdeec`.
 
@@ -816,7 +836,9 @@ CONFIRMED on the phone over Wi-Fi. ALAC, AAC, FLAC and MP3 test tones were sent 
 - **PNG.** The phone did not keep it. Each PNG original was replaced by the phone's own baseline JPEG of the same raster, with any transparency flattened onto white. The track's audio was unaffected, but a host that expects the original to equal the bytes it sent can never verify a PNG cover.
 - A host-made JPEG of the same raster (baseline, quality 95, no chroma subsampling, transparency flattened onto white) sent instead was kept byte for byte, for RGB, RGBA, palette-with-transparency and 16-bit PNG sources alike. It differs from the phone's own conversion only in encoder rounding (38 dB between the two, the same picture).
 
-So a sender should send a JPEG. Apple's own sync would send a PNG as it is and leave the conversion to the phone (INFERRED from section 14.3: the bytes it would stage are the bytes sent here).
+The phone side of this substitution is not in the lifted code. `importOriginalArtworkFromImageData` (`0x1d1a3c818`, 24B119) writes the bytes to a temporary file and hands them to an image-conversion service, with the destination format from `devicePreferredImageFormat` (`0x1d1ae54b8`: 2, ASTC, if `deviceSupportsASTC`, else 0) and a fixed quality (`0x1d1a483ec`). The service and the format codes are outside the lifted binaries. Whether it passes a JPEG through and why it rewrites a PNG is known only from the run above.
+
+So a sender should send a JPEG. Apple's own sync would send a PNG as it is and leave the conversion to the phone (CONFIRMED in the code of 24088, section 14.3: a PNG is type 14, kept as it is, and the staged bytes are the file's; not seen in traffic or on a phone).
 
 ## 15. Things that contradict or refine naive assumptions
 
@@ -840,20 +862,20 @@ So a sender should send a JPEG. Apple's own sync would send a PNG as it is and l
 | # | Question | Status |
 | --- | --- | --- |
 | 1 | Is gapless playback between MP3 tracks audibly correct when the group is omitted (heuristic 0), and when sent per section 13? | Sent per section 13: Track R played through into the next track normally (section 12.7). The omission case was never compared. |
-| 2 | Meaning of `gapless_heuristic_info` bits (`0x02000003` versus `1`) and of bit 25, and what the phone does with the resynch value. | OPEN (iOS side) |
+| 2 | Meaning of `gapless_heuristic_info` bits (`0x02000003` versus `1`) and of bit 25, and what the phone does with the resynch value. | OPEN (iOS side). The lifted phone code only stores and forwards the four values (section 13.1, answer 5); the code that uses them is not among the lifted binaries. |
 | 3 | Real Apple traffic for MP3 with a LAME tag, `iTunSMPB`, Xing, VBRI, mono, MPEG-2 or an SMPB or B4 marker. | OPEN. Only the analysis path is traffic-confirmed. The phone stored the values computed for a LAME tag, a VBRI header and MPEG-2 from Linux (section 12.7), which shows acceptance, not Apple's own values. |
-| 4 | Where `volume_normalization_energy` (1792 for Track R) comes from. | OPEN. Not needed by the phone. |
+| 4 | Where `volume_normalization_energy` (1792 for Track R) comes from. | OPEN. Not needed by the phone. The only conversion in the file analysis is the `iTunNORM` one (section 13.12), so the value most likely comes from the library record (section 3). Where the library got it is not in the lifted binaries. |
 | 5 | Exact behaviour of the tail search on loud, abruptly cut tracks (Apple's decoder is not bit exact). | OPEN; the no-hit rule is within 3 * 588 samples. |
-| 6 | Whether the library always runs the gapless analysis pass for every MP3 import. | OPEN (INFERRED: yes) |
-| 7 | `location.kind` strings and ids for Protected AAC, Purchased AAC, Audible. | OPEN. |
-| 8 | Destination extensions `.m4b` and `.m4p`, and whether the phone accepts `.aifc`, `.caf`, `.wma`, ADTS `.aac`. | OPEN; by static analysis the last four have no path. |
-| 9 | Whether the phone enforces limits itself (a 640 kb/s or 8 kHz file) beyond what Apple Devices checks before sending. | OPEN |
-| 10 | Whether a VBR MP3's `bit_rate` should be the average or the first frame's rate when no Xing or VBRI exists. | OPEN. Apple reports the first frame's rate. |
-| 11 | What the phone does with a `location.file_size` that differs from the real size. | OPEN |
-| 12 | Whether a received `.flac` kind 0 has any user-visible effect (for example in "kind" display). | OPEN; it plays. |
+| 6 | Whether the library always runs the gapless analysis pass for every MP3 import. | OPEN (INFERRED: yes). OPEN is sent by `PlayerPluginHandler::vfunc_43`; its caller was not traced (section 13.3). |
+| 7 | `location.kind` strings Apple Devices sends for Protected AAC, Purchased AAC, Audible. | OPEN. The phone's ids for the older-form strings are known (section 6). The strings the host sends come from the library and were never captured. |
+| 8 | Destination extensions `.m4b` and `.m4p`, and whether the phone accepts `.aifc`, `.caf`, `.wma`, ADTS `.aac`. | OPEN; by static analysis of the host the last four have no path. The phone's destination-name check was not found in the lifted code (section 7). |
+| 9 | Whether the phone enforces limits itself (a 640 kb/s or 8 kHz file) beyond what Apple Devices checks before sending. | OPEN. The insert importer only checks that `bit_rate` and `sample_rate` are numbers (section 8.1). Any limit would sit in the phone's playback code, which is not among the lifted binaries. |
+| 10 | Whether a VBR MP3's `bit_rate` should be the average or the first frame's rate when no Xing or VBRI exists. | OPEN. Apple reports the first frame's rate (CONFIRMED, section 13.12). The phone's importer only stores the number, so which is better is a design choice, not a code fact. |
+| 11 | What the phone does with a `location.file_size` that differs from the real size. | OPEN. The importer reads it as a number. The phone routine `populateLocationPropertiesWithPath:` (`0x1d1adc130`, 24B119) takes the size from the file's own attributes and writes `item_extra.file_size`; it is called by `ML3ProcessDownloadedAssetsOperation` (`0x1d1a6d7f8`). Whether a sync's `FileComplete` reaches it was not traced. |
+| 12 | Whether a received `.flac` kind 0 has any user-visible effect (for example in "kind" display). | OPEN; it plays. Kind 0 follows from the phone's kind table (section 6). The code that shows the kind is not in the lifted images. |
 | 13 | A pure-Rust JPEG path with a strict entropy check as a replacement for ffmpeg in cover checks. | OPEN; not prototyped. |
-| 14 | What the phone keeps of a CMYK or 12-bit JPEG original. | OPEN; neither has been sent. |
-| 15 | Which picture Apple's sync uses when none is marked as the front cover (ffmpeg writes type 0, "other", by default). | OPEN; not researched. rustunes sends a file's only picture whatever its type, and no cover from a file with several pictures and not exactly one front cover. |
+| 14 | What the phone keeps of a CMYK or 12-bit JPEG original. | OPEN; neither has been sent. The phone's conversion service is not among the lifted binaries (section 14.4). |
+| 15 | Which picture Apple's sync uses when none is marked as the front cover (ffmpeg writes type 0, "other", by default). | For a file, the first picture in file order, whatever its type (section 14.3). OPEN for a library track: the picture comes from the library's artwork cache and how it was chosen is not in the lifted binaries. rustunes sends a file's only picture whatever its type, and no cover from a file with several pictures and not exactly one front cover. |
 
 ## 17. Evidence
 
@@ -868,6 +890,7 @@ All evidence in this chapter comes from one phone (iPhone17,2, iOS 27.0.1, build
 - **Linux tool checks.** `ffmpeg`, `ffprobe` and `lame` 3.100 on Track R and on synthetic 10 s 44.1 kHz stereo sine files (section 13.13 and 13.2). fdk-aac 2.0.3 and exhale 1.2.2 made the HE-AAC and xHE-AAC test files (section 12.2). ffmpeg 8.1.3, zune-jpeg, jpeg-decoder, image and libjpeg-turbo decoded 394 phone renditions (section 14.2).
 - **Format runs.** Six formats in one batch (AAC-LC, AIFF, FLAC, MPEG-2 Layer III, MPEG-1 VBR, WAV), covered variants, HE-AAC, HE-AAC v2, xHE-AAC, ALAC at 96 kHz 24-bit and 48 kHz mono, retagging of FLAC and AAC, and playback of every test track.
 - **MP3 timing runs.** An eleven-track batch with LAME-encoded, ffmpeg-made, `VBRI` and MPEG-2 files sent with computed gapless fields; Track R sent again with Apple's values; the stored rows read back; playback of every test track and of Track R into the next track (section 12.7).
+- **Re-read in decompiled code.** Section 6 (kind table), 8.1 (importer keys), 9 (capability check, device list fetch), 10, 13.3, 13.6.1, 13.8, 13.12, 14.3, 14.4 and 16 were checked against decompiled C and disassembly of Apple Devices 1.1540.24088.0 (AMP2) and of iOS 27.2 (24B119): `MusicLibrary`, `MediaLibraryCore`, `AirTrafficDevice`, `lockdownd` and the other lifted phone binaries. Phone addresses are shared-cache addresses (`0x1d1…`, `0x295…`) or the daemon's own (`0x1000…`). This is static reading. None of it was run on a phone, and the other builds (23042, 27.0.1) were not re-read.
 - **Cover runs.** Static analysis of the cover path in both builds (section 14.3), a scan of the reference library's covers by frame kind, and two insert batches of test tones with PNG, progressive and greyscale covers whose originals and renditions were copied back off the phone (section 14.4).
 
 ### 17.2 Address index for the format path (both builds)
@@ -879,8 +902,8 @@ Old is AMPDevicesAgent 1.6.4.90, new is 1.6.4.94. Virtual addresses in the `0x14
 | Library codec and subtype to `audio_format`; inverse | `0x1403af144`; `0x1403af24c` | unchanged |
 | `audio_format` to device codec FourCC | `0x1403b30c4` (in `0x1403b301c`) | unchanged |
 | Capability name to codec | `0x1403b31ac` | unchanged |
-| Capability check (first; second audio check) | `0x1403b35f4`; `0x1403b4438` | unchanged |
-| HE-AAC clone from AAC | `0x1403b3560` | unchanged |
+| Capability check (audio); video-file capability check | `0x1403b35f4`; `0x1403b4438` | unchanged |
+| HE-AAC clone from AAC (function; constant `2.0f`) | `0x1403b34d8`; `0x1403b3560` | unchanged |
 | Entry defaults | `0x1403b2e6c` | unchanged |
 | Media kind to legacy DB item kind | `0x1403b24a8` | unchanged |
 | Kind string lookup | `0x140395a14` | `0x140395a08` |

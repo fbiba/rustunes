@@ -143,9 +143,9 @@ reason the research gave.
 | Prune with a filtered or partial selection | An omitted file is not a deletion request. Only the exact original, non-empty, unfiltered directory can authorise a prune |
 | A mirroring removal from an empty library, or while a library file cannot be read | An unmounted or emptied directory is not a request to empty the phone. Nothing is removed and the sync stops (section 4.5) |
 | Sources outside a verified format profile | Layer I and II MPEG audio, protected files, containers the phone does not list, pictures other than JPEG, PNG, GIF, BMP or TIFF, files over 64 MiB, sample rates and depths beyond the phone's advertised limits (section 9). Such a source is left out with its reason and the rest is sent (section 4.1), as is, under `--flac-to-alac`, a FLAC deeper than 24 bits or with more than two channels (section 9.5) |
-| Replacing album or artist groups wholesale | Groups are matched by name, ignoring ASCII case, and the phone collects emptied ones itself. The tool never edits a group it does not need to |
+| Replacing album or artist groups wholesale | The phone finds a group by the first level of an ICU collation key of its name, so case and accents fold (`_CreateGroupingKeyFromCharacters`, `0x1d1a6fe10`, 24B119). On iOS 18.7.12 and 27.2 a later session looks for an album artist by its `artist_pid` first (`ML3ITunesSyncArtistImportItem::getDeduplicationPredicates`, 24B119 `0x1d1ab6cdc`, 18.7.12 `0x1b11b1fbc`). A new pid sent with an existing name lands in the existing row, which takes the new pid as its sync ID (`ML3ImportSession::_addAlbumArtist`, `0x1d1b51b18`, 24B119; chapter 04, sections 3.2 and 7.1). The phone collects emptied groups itself. The tool never edits a group it does not need to. Its own name comparison is narrower than the phone's: equal names, or equal ignoring ASCII case when both are ASCII (section 4.3) |
 | Adding a track to an album or album artist the phone made itself (sync ID 0) | What the phone does when a sync names a new PID with such a group's name is not known. The track is a grouping conflict, as with an ambiguous group, and a metadata edit refuses to join such a group. DESIGN, refusal verified in tests |
-| Operation files above 500 operations | `--batch-size` counts operations and is at most 499, so with `update_db_info` no staged file exceeds the 500 operations Apple's host puts in one file; metadata sessions are packed to the same bound, and a Clear of more than 499 playlists is refused (section 5.1). Insert and removal sessions of 200 and of 499 are verified on the phone, and 499 is the default. What the phone does with a session of several operation files is untested, so none is staged |
+| Operation files above 500 operations | `--batch-size` counts operations and is at most 499, so with `update_db_info` no staged file exceeds the 500 operations Apple's host puts in one file; metadata sessions are packed to the same bound, and a Clear of more than 499 playlists is refused (section 5.1). Insert and removal sessions of 200 and of 499 are verified on the phone, and 499 is the default. What the phone does with a session of several operation files has not been run, so none is staged (its code reads them in name order inside one import session, chapter 02, section 8.1) |
 | A second write while one is outstanding | One native write at a time, enforced in Rust and by SQL triggers (section 3.4) |
 
 ## 2. The two crates
@@ -600,7 +600,10 @@ Notes:
 - **Name comparison ignores ASCII case.** The phone keeps one spelling per
   group and merges artist and album spellings that differ only in ASCII case,
   so the planner reads such names as no change and sends edits in the phone's
-  stored spelling. CONFIRMED.
+  stored spelling. CONFIRMED for ASCII case. The phone's code goes further
+  than the sessions did: it matches the first level of an ICU collation key, so
+  accents fold too, and its collator has numeric collation on (chapter 04,
+  sections 6.3 and 7.1; read in iOS 27.2, not exercised).
 
 ### 4.4 Dry-run and saved plans
 
@@ -876,8 +879,10 @@ sends fills each session up to 499 operations by default, removals of `sync`,
 DESIGN: a session stages one operation file of at most 500
 operations, `update_db_info` included, the most Apple's host writes in one file
 (chapter 08, section 5). Apple's host splits a larger sync over
-several files of one session; what the phone does with several is untested, so
-the tool caps instead. `--batch-size` on `sync`, `push`, `apply` and the removal
+several files of one session. The phone's code reads several files in name
+order inside one import session and one transaction (chapter 02, section 8.1,
+read in iOS 27.2); that was never run on a phone, so the tool caps instead.
+`--batch-size` on `sync`, `push`, `apply` and the removal
 commands counts a session's operations besides `update_db_info`, from 1 to 499:
 each new track is one `insert_track` (its cover rides inside it) and each removed
 track one `delete_track`. Metadata sessions pack at most 499 `update_track`. A
@@ -904,7 +909,8 @@ rules let such sessions run:
 
 **Removals and additions in one session.** DESIGN, CONFIRMED on the phone
 (below). Apple's host sends a sync's removals and additions in one session,
-removals first (chapter 08, section 6). A mirroring `sync`, and `apply` of a
+removals first, and the updates of tracks it matched after them (chapter 08,
+section 6; read in the code of Apple Devices 1.1540.24088.0). A mirroring `sync`, and `apply` of a
 plan that removes and adds, send full removal batches first and leave the
 removals that do not fill a batch to the first insert batch, whose session
 removes them before its insertions within the same 499 operations. With 600
@@ -1093,7 +1099,11 @@ and one cover. No journal names them and no catalogue row refers to them.
 A research tool listed and removed them (each checked as a
 regular file of that listing with its stat unchanged, removed by one request,
 absent afterwards), and `verify` still passed. The product does not clean
-`Airlock` itself.
+`Airlock` itself. The phone's own code empties the whole `Airlock` folder
+whenever its AirTrafficDevice service starts and when it stops (chapter 04,
+section 9.3; read in iOS 27.2, not exercised), so such leftovers last at most
+until the service next restarts on that phone. When that happens is INFERRED.
+The folders found gone after a restart of the phone agree with this.
 
 ### 5.6 The compensating removal batch
 
@@ -1370,7 +1380,15 @@ The tool therefore passes a window to every verifier.
   - completed plays and skips: lifetime counts only grow, each recent counter
     is the prior value plus later events (or only later events if the write's
     own session cleared it), play and skip dates advance exactly when their
-    events occur, ratings stay exact;
+    events occur, ratings stay exact. The phone has two import routines that
+    zero recent counters, and both do it only for items with a host-sync
+    identity (`item_store.sync_id` not 0); the first also requires
+    `store_saga_id` 0, and the second also zeroes `liked_state_changed`
+    (chapter 04, section 11.2; chapter 05, section 5; read in iOS 27.2, which
+    one a session takes was not traced). A row with `sync_id` 0, which the
+    phone made itself, is outside both statements and is INFERRED to keep its
+    recent counters through a session, since every row of the observations
+    was host-sent;
   - Playback History entries appended or dropped, and its revision. Older
     entries may name tracks removed since; a new entry must name a track in
     the library, or a track the phone deleted (its tombstone revision stays):
@@ -1476,8 +1494,17 @@ yet it matched exactly after 295 played tracks had been removed. CONFIRMED:
 deleting the track that was playing made the player append an entry for it
 as it stopped, and the phone counted the history again in the same write, to
 its entries whose track is in the library. The rule takes that recount only
-together with such an entry. Whether the phone corrects the count at other
-times is OPEN; a later run that finds it corrected otherwise refuses.
+together with such an entry. The recount is a query in MusicLibrary
+(`+[ML3Container _mediaTypesForTracksInContainerWithPersistentID:connection:]`,
+`0x1d1a93654`, iOS 27.2) that groups a container's `container_item` rows by the
+media type of their `item` row, so it counts only entries whose track still
+exists, which is the count seen. The phone also adds to and subtracts from the
+count when entries are appended to or removed from a container, and reloads
+it for each container of a list at the end of an import (`0x1d1b6ce3c`). Which
+containers are on that list, and whether the player's append path reloads the
+history's count at other times than seen, was not traced, so whether the phone
+corrects the count at other times is OPEN; a later run that finds it corrected
+otherwise refuses.
 
 The phone also finishes its own work of an earlier session in the next one. An
 insert batch killed mid-upload left its new album unevaluated
@@ -1630,7 +1657,8 @@ CONFIRMED.
   11).
 - Its heartbeat answers each `Marco` with `Polo`, but on a sleep notice it
   stops without the `NightNight` reply Apple's host sends. Whether the phone
-  cares is OPEN (chapter 03, section 5.9).
+  cares is OPEN (chapter 03, section 5.9): the heartbeat service is not among
+  the phone binaries that were decompiled.
 - The assertion service and the ATC service close the connection on the first
   message unless the host also holds a heartbeat connection. With a heartbeat
   kept open, a wireless-sync power assertion is accepted.
@@ -2323,10 +2351,19 @@ Known limits (all DESIGN unless noted):
 - Group collection: the phone collects emptied albums, artists, composers and
   genres by its own rules, seen in sessions of 16 to 499 targets but not in
   smaller ones or in one of 90 (chapter 05, section 3). The tool cannot force
-  it, and `delete_album` and `delete_artist` do nothing. Emptied groups can
-  stay.
+  it, and `delete_album` and `delete_artist` do nothing: the phone's import
+  skips operation names it does not handle (chapter 02, section 8.1). Emptied
+  groups can stay. In the code of iOS 27.2 the end of an import collects them
+  only when the import is a Reset, or removed 100 or more tracks that were in
+  the library, or removed an album artist or an album; the last two never
+  happen in a host sync, whose session has source 3 (chapter 04, section 7.6;
+  not exercised). So a sync collects only on a Reset or 100 or more removed
+  tracks, and the code as read does not explain the sessions of 16 and 32
+  targets that collected.
 - Sessions of more than 500 operations, which Apple's host splits over
-  several operation files (chapter 08, section 5), have not been observed.
+  several operation files (chapter 08, section 5), have not been observed. The
+  phone's code reads such files in name order inside one import session
+  (chapter 02, section 8.1).
 - Removal of members of smart playlists, folders and phone-made playlists is
   refused. `delete` and `prune` leave emptied ordinary playlists; only `clear`
   deletes them.
@@ -2368,8 +2405,10 @@ Open questions:
 
 1. Whether one saved plan should hold a missing-source removal and a
    replacement together.
-2. What triggers the phone's group collection, and whether a command that
-   deletes chosen playlists without a Clear is wanted.
+2. Why the phone collected emptied groups in sessions of 16 and 32 targets,
+   which the code of its import does not explain (the rule it does follow is
+   in the limit above), and whether a command that deletes chosen playlists without a
+   Clear is wanted.
 3. The NotApplied path of a playlist-deleting batch, and the in-run retry
    path, which has unit tests only.
 4. A like-for-like timing of `clear` over Wi-Fi.
@@ -2378,12 +2417,17 @@ Open questions:
 6. What happens if the phone creates its Playback History container for the
    first time between runs. The history rule refuses a changed container set.
 7. Whether the keep-awake assertion keeps a locked phone awake on a charger,
-   and whether the ATC `PowerAssertion` message works over Wi-Fi.
+   and whether the ATC `PowerAssertion` message works over Wi-Fi. None of the
+   phone's lifted code handles that message (chapter 03, section 6.3), and an
+   open ATC socket already takes a power assertion of its own, of a kind that
+   was not read.
 8. Whether `pull --tracks` should write the cover from the phone's artwork
    store into the copy of a track another program sent without an embedded
    cover.
 9. Whether the tool should clean the partial uploads that killed sessions
-   leave in the phone's `Airlock` staging folder (section 5.5).
+   leave in the phone's `Airlock` staging folder (section 5.5). The phone
+   empties the folder itself whenever its AirTrafficDevice service starts or
+   stops.
 
 ## 12. Evidence
 
@@ -2435,3 +2479,13 @@ These were decided and tested, not discovered:
 ### 12.3 Planned and open
 
 Nothing is PLANNED. OPEN: the questions in section 11.
+
+### 12.4 Statements about Apple's code
+
+This chapter describes the tool, so most of it rests on phone runs and on
+tests. The statements in it about what Apple's host or the phone's code does
+(sections 1.3, 4.3, 5.1, 5.5, 7.3, 8.3 and 11) were read again in decompiled C of
+Apple Devices 1.1540.24088.0 and of iOS 27.2 (24B119), through the chapters
+that own them: chapters 02 to 05, 08 and 10. Where that reading changed or
+narrowed one, the chapter says so and the section above cites it. None of it
+was run on a phone, and no design statement of this chapter depends on it.

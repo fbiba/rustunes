@@ -77,7 +77,10 @@ These tools were used to build, observe, analyse and verify. None is distributed
 - 7-Zip (version 26.04) for extracting files from the firmware's disk images.
 - apfs-fuse (sgan81/apfs-fuse, GPL-2.0), whose LZBITMAP decompressor was the reference for a small private decoder used only to read compressed firmware files. The decoder is not part of the project's code and is not distributed.
 
-Licences of these tools were not checked for this file.
+- kuna (version 1.1005, the Linux x86_64 release), a decompiler, for the decompiled C of every binary of Apple Devices 1.1540.24088.0 and of nine binaries each of iOS 27.2, 18.7.12, 16.7.16 and 15.8.8 (docs/01, section 3.8). The release archive holds the executable, a `LICENSE` file (the Apache License 2.0) and a `NOTICE` file, which says kuna is a Rust port of Ghidra's decompiler and SLEIGH compiler, released under that licence. The archive has no README. The decompiled output is derived from Apple's code and is not distributed.
+- Ghidra (version 12.2, National Security Agency) for the one host function that kuna could not decompile, with a switch override giving the targets of its jump table. Its licence is Apache-2.0, according to kuna's `NOTICE` file.
+
+Licences of these tools were not checked for this file, except the facts about kuna and Ghidra stated above, which come from the files in kuna's release archive.
 
 At run time `rustunes` calls FFmpeg, if it is installed, to decode cover renditions for verification, for `validate --decode`, and to convert FLAC to ALAC under `--flac-to-alac`. It is run as a separate program and is not distributed with the project.
 
