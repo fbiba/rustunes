@@ -1,3 +1,4 @@
+mod books_view;
 mod cache_view;
 mod change_plan;
 pub(crate) mod completions;
@@ -146,6 +147,80 @@ enum MetadataCommand {
 }
 
 #[derive(Subcommand)]
+enum BooksCommand {
+    /// List USB-synced books (EPUB/PDF) on the phone.
+    List {
+        /// Print machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Send one or more .epub or .pdf files to the phone's Apple Books library.
+    Add {
+        /// Paths to .epub or .pdf files to add.
+        #[arg(required = true, value_name = "FILE")]
+        files: Vec<PathBuf>,
+        #[arg(long, default_value = "rustunes")]
+        host_name: String,
+        /// Print machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove specific USB-synced books by Persistent ID (UUID).
+    Remove {
+        /// Persistent ID UUIDs from `rustunes books list`.
+        #[arg(required = true, value_name = "UUID")]
+        uuids: Vec<String>,
+        #[arg(long, default_value = "rustunes")]
+        host_name: String,
+        /// Print machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove all USB-synced books from the phone.
+    Clear {
+        #[arg(long, default_value = "rustunes")]
+        host_name: String,
+        /// Print machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// List audiobooks on the phone (from MediaLibrary.sqlitedb).
+    ListAudiobooks {
+        /// Print machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Send one or more .m4b/.m4a/.mp3 audiobook chapters to the phone's Books app.
+    AddAudiobook {
+        /// Paths to .m4b, .m4a, or .mp3 chapter files.
+        #[arg(required = true, value_name = "FILE")]
+        files: Vec<PathBuf>,
+        /// Override album/book title for all chapters.
+        #[arg(long)]
+        album: Option<String>,
+        /// Override author/artist for all chapters.
+        #[arg(long)]
+        artist: Option<String>,
+        #[arg(long, default_value = "rustunes")]
+        host_name: String,
+        /// Print machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Remove audiobook chapters from the phone by their Media PID.
+    RemoveAudiobook {
+        /// Signed 64-bit PIDs printed by `books add-audiobook`.
+        #[arg(required = true, allow_hyphen_values = true, value_name = "PID")]
+        pids: Vec<i64>,
+        #[arg(long, default_value = "rustunes")]
+        host_name: String,
+        /// Print machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
+}
+
+#[derive(Subcommand)]
 enum ConfigCommand {
     /// Set the library directory `sync` mirrors and `push` and `pull` default to; without DIR, print it.
     Library { directory: Option<PathBuf> },
@@ -185,6 +260,11 @@ enum Command {
     Device {
         #[command(subcommand)]
         view: DeviceCommand,
+    },
+    /// List, add, remove, or clear EPUB and PDF books in the stock Apple Books app.
+    Books {
+        #[command(subcommand)]
+        action: BooksCommand,
     },
     /// Inspect or prune the local fingerprint cache, without accessing a device.
     Cache {
@@ -892,6 +972,7 @@ fn reaches_phone(command: &Command) -> bool {
             | Command::Device {
                 view: DeviceCommand::Info { .. } | DeviceCommand::Check { .. },
             }
+            | Command::Books { .. }
             | Command::Init { .. }
             | Command::Resume { .. }
             | Command::Sync { .. }
@@ -1763,6 +1844,61 @@ async fn dispatch(cli: Cli, engine: &engine::Engine) -> Result<ExitCode> {
             timeout(Duration::from_secs(20), device_info(&provider, false, None))
                 .await
                 .context("timed out reading paired Lockdown device information")??;
+        }
+        Command::Books { action } => {
+            let provider = connected_provider().await?;
+            let mut stdout = std::io::stdout().lock();
+            match action {
+                BooksCommand::List { json } => {
+                    books_view::list(&provider, json, &mut stdout).await?;
+                }
+                BooksCommand::Add {
+                    files,
+                    host_name,
+                    json,
+                } => {
+                    books_view::add(&provider, &files, &host_name, json, &mut stdout).await?;
+                }
+                BooksCommand::Remove {
+                    uuids,
+                    host_name,
+                    json,
+                } => {
+                    books_view::remove(&provider, &uuids, &host_name, json, &mut stdout).await?;
+                }
+                BooksCommand::Clear { host_name, json } => {
+                    books_view::clear(&provider, &host_name, json, &mut stdout).await?;
+                }
+                BooksCommand::ListAudiobooks { json } => {
+                    books_view::list_audiobooks(&provider, json, &mut stdout).await?;
+                }
+                BooksCommand::AddAudiobook {
+                    files,
+                    album,
+                    artist,
+                    host_name,
+                    json,
+                } => {
+                    books_view::add_audiobook(
+                        &provider,
+                        &files,
+                        album.as_deref(),
+                        artist.as_deref(),
+                        &host_name,
+                        json,
+                        &mut stdout,
+                    )
+                    .await?;
+                }
+                BooksCommand::RemoveAudiobook {
+                    pids,
+                    host_name,
+                    json,
+                } => {
+                    books_view::remove_audiobook(&provider, &pids, &host_name, json, &mut stdout)
+                        .await?;
+                }
+            }
         }
         Command::Probe {
             seconds,
