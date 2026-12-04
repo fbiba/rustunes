@@ -683,3 +683,21 @@ fn sessions_take_499_operations_by_default() {
         }
     }
 }
+
+#[test]
+fn a_pull_that_could_check_no_cover_asks_for_a_report_instead_of_promising_a_sync() {
+    let text = super::pull::covers_text(2, 3, false).unwrap();
+    assert!(
+        text.contains("3 phone covers could not be proven; the next sync sends them again"),
+        "{text}"
+    );
+    // A sync would be refused the same way, so it is not promised.
+    let text = super::pull::covers_text(0, 3, true).unwrap();
+    assert!(
+        text.starts_with("3 phone covers were not checked: "),
+        "{text}"
+    );
+    assert!(text.contains(crate::engine::COVERS_UNCHECKABLE), "{text}");
+    assert!(!text.contains("next sync"), "{text}");
+    assert_eq!(super::pull::covers_text(0, 0, true), None);
+}

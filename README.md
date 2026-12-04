@@ -114,10 +114,13 @@ OpenSSL dependency.
 | Tested library | 419 tracks, 8.6 GB, 418 covers, over USB and Wi-Fi |
 
 Other models and iOS versions have not been tested, and Apple can change the
-protocol in any iOS update. As a safeguard, rustunes reads the phone's music
-database before sending anything. It refuses a database older than schema
-version 2350000 (iOS 26), or one missing a table or column it relies on. A
-newer version that has everything is used, with a warning that it is untested.
+protocol in any iOS update. Phones with a 2x screen (iPhone 11, and iPhone SE
+2nd and 3rd generation) keep smaller copies of each cover than the tested
+phone; rustunes checks covers at those sizes too, but no such phone has been
+tested. As a safeguard, rustunes reads the phone's music database before
+sending anything. It refuses a database older than schema version 2350000
+(iOS 26), or one missing a table or column it relies on. A newer version that
+has everything is used, with a warning that it is untested.
 
 ## Installation
 

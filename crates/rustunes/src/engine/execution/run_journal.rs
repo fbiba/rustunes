@@ -229,6 +229,7 @@ impl RunJournal {
             gone: carry.gone,
             covers_proven: carry.covers_proven,
             covers_unproven: carry.covers_unproven,
+            covers_uncheckable: carry.covers_uncheckable,
             unfinished: &carry.unfinished,
         })?;
         Ok(Self::at(target, Resolution::Carried { installed }))

@@ -346,10 +346,11 @@ pub(crate) fn event(event: &Event<'_>) -> Result<()> {
             gone,
             covers_proven,
             covers_unproven,
+            covers_uncheckable,
             unfinished,
         } => notice(
             "journal_carried",
-            Info,
+            if *covers_uncheckable { Warning } else { Info },
             line()?,
             json!({
                 "earlier": path(earlier),
@@ -361,6 +362,7 @@ pub(crate) fn event(event: &Event<'_>) -> Result<()> {
                 "gone": gone,
                 "covers_proven": covers_proven,
                 "covers_unproven": covers_unproven,
+                "covers_uncheckable": covers_uncheckable,
                 "unfinished": unfinished,
             }),
         ),

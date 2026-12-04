@@ -524,6 +524,12 @@ where
                 done += 1;
             }
             if let Some((position, error)) = failure {
+                // A refusal of every cover on the phone is the batch's
+                // failure, not one track's.
+                if artwork::is_mixed_scales(&error) {
+                    progress.sync_all()?;
+                    return Err(error);
+                }
                 let index = indices[done + position];
                 let status = &mut prepared.report.tracks[index].artwork;
                 status.permanent_cache_verification = "failed";

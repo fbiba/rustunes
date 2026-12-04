@@ -2241,6 +2241,10 @@ async fn read_covers(
         )
         .await
         .map_err(|(position, error)| {
+            // A refusal of every cover on the phone names no track.
+            if crate::engine::verification::artwork::is_mixed_scales(&error) {
+                return error;
+            }
             error.context(format!(
                 "permanent cover of track {:016x}",
                 checks[done + position].target

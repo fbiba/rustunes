@@ -1,5 +1,6 @@
 //! Read-only planning for the observed source300 artwork cache layout.
-//! Prefer the 556 rendition, then other readback/entropy-qualified sizes.
+//! Prefer the largest rendition of the phone's screen scale (556 at 3x, 371
+//! at 2x), then its other sizes, largest first.
 //! A plan or SQL row is not proof of file bytes, pixels, or source equivalence.
 use crate::engine::execution::device::DeviceProvider;
 use crate::{
@@ -11,6 +12,7 @@ use anyhow::{Context, Result, bail, ensure};
 use music_protocol::catalogue::sqlite::Catalog;
 use music_protocol::media::artwork::Cover;
 pub use music_protocol::media::renditions;
+use music_protocol::media::renditions::{CacheScale, Scale};
 use music_protocol::protocol::trace::private_write;
 use music_protocol::protocol::transfer::{
     Attributes, MAX_BOUNDED_OPS, Transfer, hex, regular_size, same_stat,
@@ -322,7 +324,8 @@ const REQUEST: u64 = music_protocol::protocol::afc::copy::CHUNK as u64;
 /// Operations per track beyond its exact original's reads: one derivative of
 /// at most MAX_IMAGE_BYTES, plus stats, opens, closes and rendition probes.
 const TRACK_EXTRA_OPS: u64 = MAX_IMAGE_BYTES.div_ceil(REQUEST) + 32;
-/// Operations per guarded connection beyond both state guards' reads.
+/// Operations per guarded connection beyond both state guards' reads,
+/// including the listing of the rendition folders (`rendition_scale`).
 const GUARD_EXTRA_OPS: u64 = 128;
 /// Covers per guarded connection at most, so that a group stays well inside
 /// the time its callers allow it even on a slow Wi-Fi link.
@@ -397,6 +400,9 @@ where
     let mut afc = connect_guarded_ops(current, &state, trace, control, image_ops, connect)
         .await
         .map_err(at(0))?;
+    let scale = rendition_scale(&mut afc, trace, control)
+        .await
+        .map_err(at(0))?;
     let mut reads = Vec::with_capacity(count);
     let mut failed = None;
     for (position, (check, selected)) in checks.iter().zip(&plans).enumerate() {
@@ -404,7 +410,15 @@ where
             control.check()?;
             started(position)?;
             create_trace(&check.trace)?;
-            start_track(&mut afc, &check.expected, selected, &check.trace, control).await
+            start_track(
+                &mut afc,
+                &check.expected,
+                selected,
+                scale,
+                &check.trace,
+                control,
+            )
+            .await
         };
         match read.await {
             Ok(read) => reads.push(read),
@@ -472,8 +486,8 @@ where
 }
 
 /// Operations a reuse attempt may take: a stat of the original, a probe of
-/// each qualified rendition size, and a stat of both files after.
-const REUSE_OPS: u64 = 1 + renditions::QUALIFIED_EDGES.len() as u64 + 2;
+/// each rendition size of one scale, and a stat of both files after.
+const REUSE_OPS: u64 = 1 + Scale::EDGES as u64 + 2;
 /// Covers per reuse connection at most; each takes a few stats.
 const MAX_REUSE_GROUP: usize = 512;
 
@@ -644,8 +658,16 @@ async fn reuse_tracks(
         else {
             continue;
         };
+        // The proof's rendition size names the phone's scale; the sizes of
+        // that scale before it must still be absent.
+        let Some(scale) = renditions::parse_cache_path(&proof.derivative_path)
+            .ok()
+            .and_then(|(edge, _)| Scale::of_edge(edge))
+        else {
+            continue;
+        };
         let mut probes = Vec::new();
-        for edge in renditions::QUALIFIED_EDGES {
+        for edge in scale.edges() {
             let path = renditions::derivative_path(&plans[position].relative_path, edge)
                 .map_err(at(position))?;
             let last = path == proof.derivative_path;
@@ -767,7 +789,8 @@ async fn read_track(
     trace: &Path,
     control: &Control,
 ) -> Result<VerifiedTrackArtworkBytes> {
-    let mut read = start_track(afc, expected, selected, trace, control).await?;
+    let scale = rendition_scale(afc, trace, control).await?;
+    let mut read = start_track(afc, expected, selected, scale, trace, control).await?;
     let decoded = match &mut read.derivative {
         Some(derivative) => decode(derivative, control).await?,
         None => None,
@@ -790,6 +813,7 @@ async fn start_track(
     afc: &mut Transfer,
     expected: &TrackArtworkExpectation,
     selected: &TrackReadbackPlan,
+    scale: Option<Scale>,
     trace: &Path,
     control: &Control,
 ) -> Result<TrackRead> {
@@ -802,9 +826,9 @@ async fn start_track(
     )
     .await?;
     validate_expected_original(&original, expected)?;
-    let derivative = start_derivative(afc, &selected.relative_path, trace, control).await?;
+    let derivative = start_derivative(afc, &selected.relative_path, scale, trace, control).await?;
     if derivative.is_none() {
-        without_rendition(&original, &mut held)?;
+        without_rendition(&original, &mut held, scale)?;
     }
     Ok(TrackRead {
         original,
@@ -1083,10 +1107,11 @@ fn rgb24_bytes(decoded: Option<[u8; 32]>, width: u16, height: u16) -> Result<u64
 async fn read_derivative(
     afc: &mut impl DerivativeReader,
     relative: &str,
+    scale: Option<Scale>,
     trace: &Path,
     control: &Control,
 ) -> Result<Option<(PermanentFile, u16, u16, Option<[u8; 32]>)>> {
-    let Some(mut derivative) = start_derivative(afc, relative, trace, control).await? else {
+    let Some(mut derivative) = start_derivative(afc, relative, scale, trace, control).await? else {
         return Ok(None);
     };
     let decoded = decode(&mut derivative, control).await?;
@@ -1105,11 +1130,17 @@ fn empty_rendition(target: u64, edge: u16) -> Result<()> {
 }
 
 /// The phone makes no rendition larger than the original: a 500x500 cover's
-/// largest is 480, and a 64x48 one got none at any size. A cover whose longer
-/// side is under every qualified rendition size therefore has none, and its
+/// largest on a 3x phone is 480, and a 64x48 one got none at any size. A cover
+/// whose longer side is under every rendition size of the phone's scale (of a
+/// 3x phone's, while the scale is not known: see
+/// `renditions::without_rendition_below`) therefore has none, and its
 /// original, read back exactly (`held`, whose digest `original` records), is
 /// the whole proof. Any larger cover without a qualified rendition refuses.
-fn without_rendition(original: &PermanentFile, held: &mut File) -> Result<()> {
+fn without_rendition(
+    original: &PermanentFile,
+    held: &mut File,
+    scale: Option<Scale>,
+) -> Result<()> {
     let mut bytes = Vec::new();
     held.seek(io::SeekFrom::Start(0))?;
     held.read_to_end(&mut bytes)?;
@@ -1118,12 +1149,75 @@ fn without_rendition(original: &PermanentFile, held: &mut File) -> Result<()> {
         "held original changed"
     );
     let (width, height) = music_protocol::media::jpeg::source_dimensions(&bytes)?;
-    let smallest = renditions::QUALIFIED_EDGES.into_iter().min().unwrap_or(0);
     ensure!(
-        width.max(height) < smallest,
+        width.max(height) < renditions::without_rendition_below(scale),
         "no qualified permanent artwork rendition available"
     );
     Ok(())
+}
+
+/// Why no cover on a phone with renditions of both scales can be checked,
+/// and what to do.
+pub const COVERS_UNCHECKABLE: &str = concat!(
+    "the phone keeps cover images for two kinds of screen, and rustunes cannot check covers on it; please report this at ",
+    env!("CARGO_PKG_REPOSITORY"),
+    "/issues"
+);
+
+/// The phone keeps cover renditions at the sizes of both screen scales, so no
+/// cover on it can be checked. The refusal is the phone's, not one track's.
+#[derive(Debug)]
+struct MixedScales;
+
+impl std::fmt::Display for MixedScales {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(COVERS_UNCHECKABLE)
+    }
+}
+
+impl std::error::Error for MixedScales {}
+
+/// Whether `error` refuses every cover on the phone (`MixedScales`) rather
+/// than the track it is attributed to.
+pub(crate) fn is_mixed_scales(error: &anyhow::Error) -> bool {
+    error
+        .chain()
+        .any(|cause| cause.downcast_ref::<MixedScales>().is_some())
+}
+
+/// The phone's screen scale, from the names of its rendition folders (see
+/// `Scale::of_folder`), with a receipt in `trace`: one listing per
+/// connection, under its opening guard. Folders of both scales refuse with
+/// `MixedScales`.
+async fn rendition_scale(
+    afc: &mut Transfer,
+    trace: &Path,
+    control: &Control,
+) -> Result<Option<Scale>> {
+    control.check()?;
+    let names = afc.names_if_present(renditions::CACHES).await?;
+    let mut folders: Vec<(&str, Scale)> = names
+        .iter()
+        .filter_map(|name| Some((name.as_str(), Scale::of_folder(name)?)))
+        .collect();
+    folders.sort_unstable_by_key(|&(name, _)| name);
+    let scale = CacheScale::of_folders(folders.iter().map(|&(_, scale)| scale));
+    let receipt = serde_json::json!({
+        "schema": "rustunes.artwork-rendition-scale",
+        "afc_path": renditions::CACHES,
+        "cover_size_folders": folders.iter().map(|&(name, _)| name).collect::<Vec<_>>(),
+        "scale": scale.name(),
+        "phone_writes": 0
+    });
+    private_write(
+        &trace.join("rendition-scale.json"),
+        &serde_json::to_vec_pretty(&receipt)?,
+    )?;
+    match scale {
+        CacheScale::Unknown => Ok(None),
+        CacheScale::Known(scale) => Ok(Some(scale)),
+        CacheScale::Both => Err(MixedScales.into()),
+    }
 }
 
 /// A rendition read from the phone, held for its decode check unless the
@@ -1180,16 +1274,18 @@ fn spawn_decodes(
     tokio::task::spawn_blocking(move || verify_held_renditions(held, &control))
 }
 
-/// Read the selected rendition and hold it for its decode check.
+/// Read the selected rendition and hold it for its decode check: the first
+/// present of the phone's sizes, or of both scales' when it is not known.
 async fn start_derivative(
     afc: &mut impl DerivativeReader,
     relative: &str,
+    scale: Option<Scale>,
     trace: &Path,
     control: &Control,
 ) -> Result<Option<Derivative>> {
     renditions::validate_relative_path(relative)?;
     let mut selected = None;
-    for edge in renditions::QUALIFIED_EDGES {
+    for edge in renditions::probe_edges(scale) {
         control.check()?;
         let path = renditions::derivative_path(relative, edge)?;
         let observed = afc.stat(&path).await?;
@@ -1990,10 +2086,12 @@ mod tests {
         sync::atomic::AtomicUsize,
     };
     const SUFFIX: &str = "a0/6716a80c98398cc0cb0a245f8e347fc804a84f";
+    const X3: Option<Scale> = Some(Scale::X3);
+    const X2: Option<Scale> = Some(Scale::X2);
     static NEXT: AtomicUsize = AtomicUsize::new(0);
-    struct TestTrace(PathBuf);
+    pub(super) struct TestTrace(pub(super) PathBuf);
     impl TestTrace {
-        fn new() -> Self {
+        pub(super) fn new() -> Self {
             let path = std::env::temp_dir().join(format!(
                 "artwork-rendition-{}-{}",
                 std::process::id(),
@@ -2065,16 +2163,16 @@ mod tests {
             ))
         }
     }
-    fn control() -> Control {
+    pub(super) fn control() -> Control {
         Control {
             deadline: Instant::now() + Duration::from_secs(15),
             cancelled: Arc::new(AtomicBool::new(false)),
         }
     }
-    fn encoded_jpeg(edge: u16) -> Vec<u8> {
+    pub(super) fn encoded_jpeg(edge: u16) -> Vec<u8> {
         encoded_jpeg_sized(edge, edge)
     }
-    fn encoded_jpeg_sized(width: u16, height: u16) -> Vec<u8> {
+    pub(super) fn encoded_jpeg_sized(width: u16, height: u16) -> Vec<u8> {
         let trace = TestTrace::new();
         let raw = trace.0.join("pixels.rgb");
         private_write(
@@ -2125,7 +2223,7 @@ mod tests {
             .images
             .insert(480, b"unvisited corrupt file".to_vec());
         let (proof, width, height, digest) =
-            read_derivative(&mut reader, SUFFIX, &trace.0, &control())
+            read_derivative(&mut reader, SUFFIX, X3, &trace.0, &control())
                 .await
                 .unwrap()
                 .unwrap();
@@ -2151,7 +2249,7 @@ mod tests {
         let mut reader = FakeReader::default();
         reader.images.insert(480, Vec::new());
         let (file, width, height, digest) =
-            read_derivative(&mut reader, SUFFIX, &trace.0, &control())
+            read_derivative(&mut reader, SUFFIX, X3, &trace.0, &control())
                 .await
                 .unwrap()
                 .unwrap();
@@ -2171,7 +2269,7 @@ mod tests {
         };
         reader.images.insert(480, Vec::new());
         assert!(
-            read_derivative(&mut reader, SUFFIX, &trace.0, &control())
+            read_derivative(&mut reader, SUFFIX, X3, &trace.0, &control())
                 .await
                 .is_err()
         );
@@ -2182,7 +2280,7 @@ mod tests {
         let mut reader = FakeReader::default();
         reader.images.insert(556, encoded_jpeg(556));
         reader.images.insert(531, b"must not inspect".to_vec());
-        let (_, w, h, _) = read_derivative(&mut reader, SUFFIX, &trace.0, &control())
+        let (_, w, h, _) = read_derivative(&mut reader, SUFFIX, X3, &trace.0, &control())
             .await
             .unwrap()
             .unwrap();
@@ -2196,7 +2294,7 @@ mod tests {
         let trace = TestTrace::new();
         let mut reader = FakeReader::default();
         reader.images.insert(556, encoded_jpeg_sized(556, 555));
-        let (_, w, h, digest) = read_derivative(&mut reader, SUFFIX, &trace.0, &control())
+        let (_, w, h, digest) = read_derivative(&mut reader, SUFFIX, X3, &trace.0, &control())
             .await
             .unwrap()
             .unwrap();
@@ -2207,7 +2305,7 @@ mod tests {
             let mut reader = FakeReader::default();
             reader.images.insert(556, wrong);
             assert!(
-                read_derivative(&mut reader, SUFFIX, &trace.0, &control())
+                read_derivative(&mut reader, SUFFIX, X3, &trace.0, &control())
                     .await
                     .is_err()
             );
@@ -2230,7 +2328,7 @@ mod tests {
             reader.images.insert(531, smaller.clone());
             reader.failed_read = fail_read.then_some(556);
             assert!(
-                read_derivative(&mut reader, SUFFIX, &trace.0, &control())
+                read_derivative(&mut reader, SUFFIX, X3, &trace.0, &control())
                     .await
                     .is_err()
             );
@@ -2246,7 +2344,7 @@ mod tests {
             ..Default::default()
         };
         assert!(
-            read_derivative(&mut reader, SUFFIX, &trace.0, &control())
+            read_derivative(&mut reader, SUFFIX, X3, &trace.0, &control())
                 .await
                 .is_err()
         );
@@ -2257,7 +2355,7 @@ mod tests {
         let cancelled = control();
         cancelled.cancelled.store(true, Ordering::Relaxed);
         assert!(
-            read_derivative(&mut reader, SUFFIX, &trace.0, &cancelled)
+            read_derivative(&mut reader, SUFFIX, X3, &trace.0, &cancelled)
                 .await
                 .is_err()
         );
@@ -2265,24 +2363,88 @@ mod tests {
         // No rendition at all is no success either: the caller then requires
         // a cover smaller than every size (`without_rendition`).
         assert!(
-            read_derivative(&mut reader, SUFFIX, &trace.0, &control())
+            read_derivative(&mut reader, SUFFIX, X3, &trace.0, &control())
                 .await
                 .unwrap()
                 .is_none()
         );
-        assert_eq!(reader.stats, renditions::QUALIFIED_EDGES);
+        assert_eq!(reader.stats, Scale::X3.edges());
         assert!(reader.reads.is_empty());
         assert!(!trace.0.join("derivative.jpg").exists());
     }
-    /// A 64x48 cover got no rendition at any size; a cover as
-    /// large as the smallest qualified size must have one.
+    #[tokio::test]
+    async fn a_2x_phone_reads_its_own_sizes_largest_first() {
+        let trace = TestTrace::new();
+        let mut reader = FakeReader::default();
+        reader.images.insert(371, encoded_jpeg(371));
+        reader.images.insert(354, b"must not inspect".to_vec());
+        let (proof, w, h, digest) = read_derivative(&mut reader, SUFFIX, X2, &trace.0, &control())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!((w, h), (371, 371));
+        assert!(digest.is_some());
+        assert_eq!(reader.stats, [371]);
+        assert_eq!(reader.reads, [371]);
+        assert_eq!(
+            proof.afc_path,
+            renditions::derivative_path(SUFFIX, 371).unwrap()
+        );
+        // A 2x phone's covers are never looked for at 3x sizes, and a
+        // missing one is no success either.
+        let trace = TestTrace::new();
+        let mut reader = FakeReader::default();
+        reader.images.insert(556, encoded_jpeg(556));
+        assert!(
+            read_derivative(&mut reader, SUFFIX, X2, &trace.0, &control())
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(reader.stats, Scale::X2.edges());
+        assert!(reader.reads.is_empty());
+        // A rendition whose longer side is not its 2x folder's size refuses.
+        let trace = TestTrace::new();
+        let mut reader = FakeReader::default();
+        reader.images.insert(320, encoded_jpeg(321));
+        assert!(
+            read_derivative(&mut reader, SUFFIX, X2, &trace.0, &control())
+                .await
+                .is_err()
+        );
+    }
+    #[tokio::test]
+    async fn a_phone_of_unknown_scale_is_probed_at_both_scales_sizes() {
+        let trace = TestTrace::new();
+        let mut reader = FakeReader::default();
+        reader.images.insert(260, encoded_jpeg(260));
+        let (_, w, h, _) = read_derivative(&mut reader, SUFFIX, None, &trace.0, &control())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!((w, h), (260, 260));
+        assert_eq!(reader.stats, [556, 531, 480, 390, 144, 371, 354, 320, 260]);
+        assert_eq!(reader.reads, [260]);
+    }
+    /// A 64x48 cover got no rendition at any size; a cover as large as the
+    /// smallest size of the phone's scale must have one. While the scale is
+    /// not known, a 3x phone's bound holds, as before 2x phones were known.
     #[test]
     fn only_a_cover_smaller_than_every_rendition_may_go_without_one() {
-        for (width, height, accepted) in [
-            (64, 48, true),
-            (143, 100, true),
-            (144, 10, false),
-            (556, 556, false),
+        for (scale, width, height, accepted) in [
+            (X3, 64, 48, true),
+            (X3, 143, 100, true),
+            (X3, 144, 10, false),
+            (X3, 556, 556, false),
+            (X2, 64, 48, true),
+            (X2, 95, 60, true),
+            (X2, 96, 10, false),
+            (X2, 143, 100, false),
+            (X2, 371, 371, false),
+            (None, 95, 60, true),
+            (None, 143, 100, true),
+            (None, 144, 10, false),
+            (None, 556, 556, false),
         ] {
             let trace = TestTrace::new();
             let bytes = encoded_jpeg_sized(width, height);
@@ -2297,9 +2459,9 @@ mod tests {
             };
             let mut held = File::open(&local).unwrap();
             assert_eq!(
-                without_rendition(&original, &mut held).is_ok(),
+                without_rendition(&original, &mut held, scale).is_ok(),
                 accepted,
-                "{width}x{height}"
+                "{width}x{height} at {scale:?}"
             );
         }
         // Bytes other than the read-back original never pass.
@@ -2314,7 +2476,7 @@ mod tests {
             before: Attributes::new(),
             after: Attributes::new(),
         };
-        assert!(without_rendition(&original, &mut File::open(&local).unwrap()).is_err());
+        assert!(without_rendition(&original, &mut File::open(&local).unwrap(), X3).is_err());
     }
     fn cover() -> Cover {
         let bytes = b"synthetic cover".to_vec();
@@ -2683,3 +2845,6 @@ mod tests {
 
 #[cfg(test)]
 mod source_tests;
+
+#[cfg(test)]
+mod scale_tests;

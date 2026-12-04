@@ -102,6 +102,9 @@ pub struct Report {
     pub covers_proven: usize,
     /// Phone covers that could not be proven so; the next sync sends them.
     pub covers_unproven: usize,
+    /// Whether no cover on this phone could be checked (`COVERS_UNCHECKABLE`),
+    /// which leaves every unproven one so.
+    pub covers_uncheckable: bool,
     pub unfinished: Vec<String>,
     pub unreadable: Vec<String>,
     /// Whether the new journal is now the one in use.
@@ -229,6 +232,7 @@ pub(crate) async fn run(request: Request<'_>, engine: &crate::engine::Engine) ->
         gone: reconciled.gone,
         covers_proven: covers.proven,
         covers_unproven: covers.unproven,
+        covers_uncheckable: covers.uncheckable,
         unfinished: prior
             .as_ref()
             .map(|p| p.unfinished.clone())
@@ -256,6 +260,7 @@ pub(crate) struct Carry {
     pub gone: usize,
     pub covers_proven: usize,
     pub covers_unproven: usize,
+    pub covers_uncheckable: bool,
     /// Work the earlier journal left unfinished, which is not resumed.
     pub unfinished: Vec<String>,
 }
@@ -320,6 +325,7 @@ pub(crate) async fn carry(
         gone: reconciled.gone,
         covers_proven: covers.proven,
         covers_unproven: covers.unproven,
+        covers_uncheckable: covers.uncheckable,
         unfinished: found.prior.unfinished,
     })
 }
@@ -588,6 +594,8 @@ struct CoverCandidate {
 struct Covers {
     proven: usize,
     unproven: usize,
+    /// The phone refused every cover check (`artwork::is_mixed_scales`).
+    uncheckable: bool,
 }
 
 /// Failed readbacks in a row, none proven between them, after which the
@@ -652,8 +660,8 @@ async fn prove_covers(
     }
     let total = checks.len();
     let mut covers = Covers {
-        proven: 0,
         unproven: total,
+        ..Covers::default()
     };
     if checks.is_empty() {
         return Ok(covers);
@@ -741,6 +749,13 @@ async fn prove_covers(
                     .iter()
                     .map(|check| check.again(&traces, again))
                     .collect::<Result<_>>()?;
+            }
+            // No cover on this phone can be checked: the rest stay unproven,
+            // and the report says why.
+            Err((_, error)) if artwork::is_mixed_scales(&error) => {
+                tracing::warn!("Phone covers were not read back: {error:#}");
+                covers.uncheckable = true;
+                break;
             }
             Err((position, _)) => {
                 // That cover stays unproven; the next sync sends it.

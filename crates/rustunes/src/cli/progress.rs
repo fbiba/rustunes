@@ -175,6 +175,7 @@ pub(super) fn line(event: &Event<'_>) -> Result<Option<String>> {
             gone,
             covers_proven,
             covers_unproven,
+            covers_uncheckable,
             unfinished,
         } => {
             let counts = format!(
@@ -191,7 +192,9 @@ pub(super) fn line(event: &Event<'_>) -> Result<Option<String>> {
                     earlier.display()
                 )
             };
-            if let Some(covers) = super::pull::covers_text(*covers_proven, *covers_unproven) {
+            if let Some(covers) =
+                super::pull::covers_text(*covers_proven, *covers_unproven, *covers_uncheckable)
+            {
                 text.push('\n');
                 text.push_str(&covers);
             }

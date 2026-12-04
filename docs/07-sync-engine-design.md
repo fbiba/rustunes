@@ -1134,7 +1134,7 @@ Three separate checks, never merged:
 | --- | --- | --- |
 | Catalogue rows | A fresh read of the catalogue (all 45 tables, the saved companion files, the preferences) against an exact model of what the operation must change | The model is a set of rules per operation: a removal retires an item's rows and artwork tokens, leaves a tombstone revision, hands group representatives to a surviving member or zero, closes up playlist positions, and moves the anchor once. Every other cell must be unchanged, apart from recent play counters, the maintenance clock, the state the phone fills in on an entry it made itself ([chapter 4](04-media-library-database.md), section 3.1), and the phone's own changes to rows whose track is gone (section 7.3) |
 | Audio bytes | Each file on the phone against the source or the recorded fingerprint | Stat and fingerprint cache for known files; full copy and hash for new or changed ones; full readback on request |
-| Artwork renditions | The cover original and the phone's derived rendition | Read the permanent original, decode the rendition with FFmpeg, compare per the verifier. Grayscale JPEG covers leave a 0-byte rendition on the phone; the verifier accepts that when the original is exact. A cover under 144 px on its longer side gets no rendition; the verifier accepts its exact original alone. Renditions whose longer side equals the cache edge are accepted. For a PNG source the expected original is the JPEG the tool made from it (section 9.3) |
+| Artwork renditions | The cover original and the phone's derived rendition | Read the permanent original, decode the rendition with FFmpeg, compare per the verifier. Grayscale JPEG covers leave a 0-byte rendition on the phone; the verifier accepts that when the original is exact. A cover under the phone's smallest rendition size on its longer side (144 px on a 3x screen, 96 px on 2x) gets no rendition; the verifier accepts its exact original alone. Renditions whose longer side equals the cache edge are accepted. For a PNG source the expected original is the JPEG the tool made from it (section 9.3) |
 
 Surviving tracks are checked after every operation: their audio is unchanged
 and their catalogue rows are unchanged except for effects the phone is known
@@ -1906,14 +1906,38 @@ of a 65 s Wi-Fi `verify`).
   M4A, both reasons are reported.
 - Grayscale JPEG covers leave a 0-byte rendition. The verifier accepts that
   when the original is exact.
-- A cover smaller than every rendition edge (under 144 px on its longer side)
-  gets no rendition at all: the phone makes only the five qualified sizes
-  (556, 531, 480, 390 and 144) and never enlarges. The verifier accepts such a
-  cover on its exact original alone, and refuses a larger cover that has no
-  rendition. Its proof is not cached, so `verify` reads it again each time.
-  CONFIRMED on a 64×48 cover made from a GIF: its 3,296-byte original was on
+- The phone renders covers at five sizes set by its screen scale: 556, 531,
+  480, 390 and 144 on a 3x screen, and 371, 354, 320, 260 and 96 on 2x
+  (iPhone 11, and iPhone SE 2nd and 3rd generation, by Apple's screen
+  specifications). The two sets share no size
+  ([chapter 04](04-media-library-database.md) section 10.4). The verifier
+  learns the scale from the names of the folders in `Caches`, with one
+  listing at the start of each connection that reads covers, and ignores
+  folders of other sizes. It probes the sizes of that scale, largest first.
+  When that listing shows no folder of a cover size, it probes both sets for
+  every cover read over the connection. Folders of both scales refuse every
+  cover read over that connection, and the message asks for a report; `pull`
+  then reads no further cover and says so (the `covers_uncheckable` notice). A
+  kept proof's rendition path names its own scale, so reusing it needs no
+  listing, and a cover whose kept proof still holds is reused even on such a
+  phone. DESIGN. Each set's sizes are also the only geometries the decode
+  check accepts.
+- A cover smaller than every rendition edge of the phone's scale (under
+  144 px on its longer side on a 3x screen, 96 px on 2x) gets no rendition at
+  all: the phone never enlarges. The verifier accepts such a cover on its
+  exact original alone, and refuses a larger cover that has no rendition.
+  Its proof is not cached, so `verify` reads it again each time. CONFIRMED on
+  a 64×48 cover made from a GIF on a 3x phone: its 3,296-byte original was on
   the phone and every `Caches` size was absent; `resume` then verified the
-  batch that sent it.
+  batch that sent it. The 96 px bound on 2x is INFERRED from the same rule:
+  no 2x phone was observed.
+- While the scale is not known, a cover under 144 px passes on its exact
+  original alone, as on a 3x screen. No cover on the phone then has a
+  rendition of any cover size. A 2x phone is expected to make one for every
+  cover of 96 px or more, as the 3x phone did for every cover of 144 px or
+  more, so a 96 to 143 px cover without one is taken to be on a 3x phone.
+  INFERRED. A 2x phone that made no rendition even of such a cover would
+  pass it unchecked; the original still reads back exactly.
 - A VBRI header is read: its frame count sets the display time, as in
   Apple's sync.
 - FFmpeg 8.1's young xHE-AAC decoder cannot decode one encoder's plain xHE-AAC
@@ -2184,7 +2208,7 @@ its details.
 | `catalogue_capture_retained`, `state_capture_retained` | info | `path`; a catalogue captured inside a state capture is not announced on its own, as the `state_capture_retained` names where the whole capture is kept |
 | `audio_index_retained` | info | `tracks`, `bytes` |
 | `artwork_proofs_reused` | info | `reused`, `total` |
-| `journal_carried` | info | `earlier`, `journal`, `installed` (false on a dry run, whose `journal` is in its run directory), `carried`, `matched`, `unbound`, `gone`, `covers_proven`, `covers_unproven`, `unfinished` |
+| `journal_carried` | info, or warning with `covers_uncheckable` | `earlier`, `journal`, `installed` (false on a dry run, whose `journal` is in its run directory), `carried`, `matched`, `unbound`, `gone`, `covers_proven`, `covers_unproven`, `covers_uncheckable` (true when the phone keeps covers at the sizes of both screen scales, so none could be checked; section 9.4), `unfinished` |
 | `leftover_files_found` | info | `files`, `bytes`, `paths`: a dry run of `sync` found song files no song uses, which a real sync offers to remove (section 4.5) |
 | `leftover_files_kept` | info | `files`, `bytes`, `paths`, `asked` (false when there was no terminal to ask on and no `--yes`): `sync` kept them and went on |
 | `leftover_files_removed` | info | `files`, `bytes`, `paths`, `kept` (the paths left because they changed after they were found) |
@@ -2221,6 +2245,7 @@ its details.
 | `untested_catalogue_version` | warning | `user_version`, `tested`: the phone's music database has a schema version rustunes was not tested with, and every table and column it reads; once per command |
 | `runs_kept` | warning | `error`: why earlier run directories were not pruned; the next command tries again |
 | `no_library` | warning | `pull` without a library directory |
+| `covers_uncheckable` | warning | `covers_unproven`: `pull` could check no cover, as the phone keeps covers at the sizes of both screen scales (section 9.4); the text asks for a report |
 
 ### 10.6 `confirm`
 
@@ -2484,8 +2509,12 @@ Nothing is PLANNED. OPEN: the questions in section 11.
 
 This chapter describes the tool, so most of it rests on phone runs and on
 tests. The statements in it about what Apple's host or the phone's code does
-(sections 1.3, 4.3, 5.1, 5.5, 7.3, 8.3 and 11) were read again in decompiled C of
-Apple Devices 1.1540.24088.0 and of iOS 27.2 (24B119), through the chapters
-that own them: chapters 02 to 05, 08 and 10. Where that reading changed or
-narrowed one, the chapter says so and the section above cites it. None of it
-was run on a phone, and no design statement of this chapter depends on it.
+(sections 1.3, 4.3, 5.1, 5.5, 7.3, 8.3, 9.4 and 11) were read again in
+decompiled C of Apple Devices 1.1540.24088.0 and of iOS 27.2 (24B119), through
+the chapters that own them: chapters 02 to 05, 08 and 10. Where that reading
+changed or narrowed one, the chapter says so and the section above cites it.
+None of it was run on a phone. One design statement rests partly on it: the
+verifier's two sets of cover sizes (section 9.4) follow the screen-scale rule
+read in the phone's code (chapter 04, section 10.4); the 3x set was also seen
+on phones, and the 2x set matches the folders a user reported for an iPhone 11.
+No other design statement of this chapter depends on it.

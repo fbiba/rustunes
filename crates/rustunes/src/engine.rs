@@ -34,6 +34,7 @@ pub use crate::engine::planning::source_collection::SelectionOptions;
 pub use crate::engine::recovery::resume::{
     Kind as RecoveryKind, Options as RecoveryRequest, Report as RecoveryResult,
 };
+pub use crate::engine::verification::artwork::COVERS_UNCHECKABLE;
 pub use crate::engine::verification::journal::{AudioStatus, Report as VerificationResult};
 pub use events::Event;
 pub use execution::change::{Outcome as ChangeApplyOutcome, Request as ChangeApplyRequest};

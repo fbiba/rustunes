@@ -153,6 +153,8 @@ pub enum Event<'a> {
         /// could not be (the next sync sends them again).
         covers_proven: usize,
         covers_unproven: usize,
+        /// Whether no cover on the phone could be checked, so none was proven.
+        covers_uncheckable: bool,
         /// Work the earlier journal left unfinished, which this build
         /// cannot resume.
         unfinished: &'a [String],

@@ -11,6 +11,14 @@ pub(super) fn render(report: &PullResult, library_set: bool, json: bool) -> Resu
         if !report.installed {
             super::machine::outcome("dry_run");
         }
+        if report.covers_uncheckable {
+            super::machine::notice(
+                "covers_uncheckable",
+                super::machine::Level::Warning,
+                uncheckable_text(report.covers_unproven),
+                serde_json::json!({"covers_unproven": report.covers_unproven}),
+            )?;
+        }
         if !library_set {
             super::machine::notice(
                 "no_library",
@@ -85,7 +93,11 @@ pub(super) fn render(report: &PullResult, library_set: bool, json: bool) -> Resu
             report.gone
         );
     }
-    if let Some(covers) = covers_text(report.covers_proven, report.covers_unproven) {
+    if let Some(covers) = covers_text(
+        report.covers_proven,
+        report.covers_unproven,
+        report.covers_uncheckable,
+    ) {
         println!("{covers}");
     }
     for item in &report.unfinished {
@@ -128,18 +140,30 @@ fn describe(track: &PulledTrack) -> String {
     }
 }
 
-/// What a pull's cover readbacks found, when it read any.
-pub(super) fn covers_text(proven: usize, unproven: usize) -> Option<String> {
+/// What a pull's cover readbacks found, when it read any. When no cover on
+/// the phone could be checked, a sync would only be refused again, so the
+/// unproven ones are reported with why instead.
+pub(super) fn covers_text(proven: usize, unproven: usize, uncheckable: bool) -> Option<String> {
     let mut lines = Vec::new();
     if proven > 0 {
         lines.push(format!(
             "{proven} phone covers read back as the expected image; the journal records them."
         ));
     }
-    if unproven > 0 {
+    if unproven > 0 && uncheckable {
+        lines.push(uncheckable_text(unproven));
+    } else if unproven > 0 {
         lines.push(format!(
             "{unproven} phone covers could not be proven; the next sync sends them again, one phone session each."
         ));
     }
     (!lines.is_empty()).then(|| lines.join("\n"))
+}
+
+/// The unproven covers of a phone on which no cover can be checked.
+fn uncheckable_text(unproven: usize) -> String {
+    format!(
+        "{unproven} phone covers were not checked: {}",
+        crate::engine::COVERS_UNCHECKABLE
+    )
 }
